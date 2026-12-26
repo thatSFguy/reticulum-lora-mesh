@@ -3824,7 +3824,7 @@ static void handle_command(char* line) {
         char* a = strtok(nullptr, " ");
         if (a && !strcmp(a, "on"))  radio.set_agc_reset(true);
         if (a && !strcmp(a, "off")) radio.set_agc_reset(false);
-        if (a && !strcmp(a, "reset") && !radio.agc_reset_now()) { Serial.println("agc: radio busy, try again"); return; }
+        if (a && !strcmp(a, "reset")) { radio.agc_reset_soon(); Serial.println("agc: reset as soon as the radio is idle"); return; }
         char m[80]; Serial.println(agc_line(m, sizeof(m)));
     } else if (!strcmp(cmd, "cad")) {          // cad [on|off] — CSMA listen-before-talk
         char* a = strtok(nullptr, " ");

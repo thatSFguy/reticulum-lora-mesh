@@ -20,7 +20,7 @@ static void test_unknown_until_64_readings() {
 
 static void test_frames_on_the_air_do_not_count() {
     NoiseFloor f;
-    for (int i = 0; i < 64; i++) f.add(i % 5 < 2 ? -40.0f : -110.0f - (i % 3), 0);
+    for (int i = 0; i < 64; i++) f.add(i % 10 < 7 ? -40.0f : -110.0f - (i % 3), 0);
     TEST_ASSERT_TRUE(f.dbm() <= -110 && f.dbm() >= -112);
 }
 

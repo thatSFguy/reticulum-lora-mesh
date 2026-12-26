@@ -239,14 +239,14 @@ void RadioHal::recover() {
     else          { recover_failed_ = 0; next_cad_ms_ = millis() + (uint32_t)random(0, 50); }
 }
 
-bool RadioHal::agc_reset_now() {
-    if (busy() || dio1_flag_ || refused_ || receiving()) return false;
+void RadioHal::agc_reset() {
+    if (busy() || dio1_flag_ || refused_ || receiving()) return;
+    agc_want_ = false;
     const uint32_t t0 = agc_ms_ = millis();
     if (configure() == RADIOLIB_ERR_NONE) arm_rx(); else refused_ = true;
     dio1_flag_ = false;                  // nothing the chip signalled before its reset counts
     noise_.restart();
     agc_count_++; agc_took_ms_ = millis() - t0;
-    return !refused_;
 }
 
 // Re-apply PHY parameters to a running radio. Each setter is checked; on the first
@@ -410,7 +410,7 @@ bool RadioHal::poll() {
         noise_.add(radio_.getRSSI(false), millis());
 #endif
     }
-    if (agc_on_ && (uint32_t)(millis() - agc_ms_) >= AGC_RESET_MS) agc_reset_now();
+    if (agc_want_ || (agc_on_ && (uint32_t)(millis() - agc_ms_) >= AGC_RESET_MS)) agc_reset();
 
     if (!dio1_flag_) return false;
     dio1_flag_ = false;

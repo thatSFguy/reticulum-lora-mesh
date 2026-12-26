@@ -173,7 +173,7 @@ public:
     // signal and leave it nearly deaf (MeshCore's agc.reset.interval). Skipped while busy.
     void     set_agc_reset(bool on)  { agc_on_ = on; agc_ms_ = millis(); }
     bool     agc_reset_on() const    { return agc_on_; }
-    bool     agc_reset_now();                                  // false = busy, or the radio refused
+    void     agc_reset_soon()        { agc_want_ = true; }     // as soon as the radio is idle
     uint32_t agc_reset_count() const { return agc_count_; }
     uint32_t agc_reset_ms() const    { return agc_took_ms_; }  // how long the last one took
     uint32_t cad_count() const        { return cad_count_; }
@@ -187,6 +187,7 @@ private:
     static const uint8_t CAD_MAX_TRIES = 4;   // busy verdicts before sending anyway
 
     int16_t configure();             // bring the chip up from scratch with cfg_
+    void agc_reset();                // set the receiver up again, unless busy
     void recover();                  // the chip stopped answering: configure() again
     void arm_rx();                   // (re)enter continuous receive
     void start_cad();                // kick a channel scan for the pending frame
@@ -221,7 +222,7 @@ private:
     float    carrier_mhz(uint32_t hz) const { return (float)((double)((int64_t)hz + trim_.hz()) / 1.0e6); }
     mesh::NoiseFloor noise_;
     static const uint32_t AGC_RESET_MS = 300000;
-    bool     agc_on_ = true;
+    bool     agc_on_ = true, agc_want_ = false;
     uint32_t agc_ms_ = 0, agc_count_ = 0, agc_took_ms_ = 0;
     uint32_t cad_count_ = 0, cad_in_frame_ = 0, cad_in_pre_ = 0, cad_defer_forced_ = 0;
     uint32_t tx_start_ms_ = 0, tx_starts_ = 0;

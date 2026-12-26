@@ -1,7 +1,7 @@
 // noise_floor.h: the noise a node hears, from the radio's signal meter while it listens.
-// MeshCore averages 64 readings below a limit that follows its last result. The median of 64 needs
-// no limit, which could stick: frames on the air fill fewer than half of the readings on any
-// channel that still works. Unit-tested in test/test_noise_floor.
+// MeshCore averages 64 readings below a limit that follows its last result. The quietest
+// quarter of 64 needs no limit, which could stick, and holds with frames on the air for up to
+// three quarters of the time (seen on hardware just after a start, when every neighbour answers). Unit-tested in test/test_noise_floor.
 #pragma once
 #include <stdint.h>
 
@@ -20,7 +20,7 @@ public:
         uint8_t i = n_++;                                // kept sorted
         for (; i && s_[i - 1] > v; i--) s_[i] = s_[i - 1];
         s_[i] = v;
-        if (n_ == SAMPLES) { dbm_ = s_[SAMPLES / 2]; n_ = 0; }
+        if (n_ == SAMPLES) { dbm_ = s_[SAMPLES / 4]; n_ = 0; }
     }
     // The receiver was set up again: what was read before no longer counts.
     void restart() { n_ = 0; dbm_ = 0; }
