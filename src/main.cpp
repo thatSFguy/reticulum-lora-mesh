@@ -337,20 +337,30 @@ static void rf_save(const RadioCfg& c) {
 }
 
 // --- battery sense (solar telemetry) ----------------------------------------
-// Per-board VBAT pin; the divider/reference product is deliberately NOT
-// hardcoded — one scale factor (mV per ADC count) is calibrated against a real
-// meter (`batt cal <measured_mV>`, typed into the map app at install time) and
-// persisted. Single-point suffices: a resistive divider is linear through zero.
+// Per-board VBAT pin and scale: mV per ADC count on nRF52 (3600 mV / 4096 x the divider), mV per
+// calibrated mV on ESP32. The factors are MeshCore's for the same board. A board whose resistors
+// vary has none and reports no battery until it is calibrated against a meter (`batt cal
+// <measured_mV>`), which also overrides the factor on every other board. One point is enough:
+// a resistive divider is linear through zero.
 #if defined(AGN_BOARD_SEEED_XIAOWIO_NRF52840)
   #define AGN_VBAT_PIN PIN_VBAT
   #define AGN_VBAT_EN  VBAT_ENABLE        // LOW connects the divider; kept LOW (see batt_raw)
+  #define AGN_VBAT_MV_SCALE 2.6367f       // 1M + 510k: x 3.0
 #elif defined(AGN_BOARD_SEEED_WIOTRACKERL1_NRF52840)
   #define AGN_VBAT_PIN PIN_VBAT           // D16 (P0.31, AIN7); 10k/20k divider (2:1)
   #define AGN_VBAT_EN  BAT_READ           // BAT_CTL (P0.04): drive HIGH to connect
   #define AGN_VBAT_EN_ON HIGH
   #define AGN_VBAT_SETTLE_US 5000         // 100 nF filter cap across the divider
+  #define AGN_VBAT_MV_SCALE 1.7578f       // x 2.0
 #elif defined(AGN_BOARD_RAK_4631_NRF52840) || defined(AGN_BOARD_RAK_3401_NRF52840)
   #define AGN_VBAT_PIN PIN_A0             // WisBlock base routes VBAT/divider to A0
+  #define AGN_VBAT_MV_SCALE 1.5040f       // 1M + 1.5M, x 1.711 with RAK's correction for the load
+#elif defined(AGN_BOARD_SEEED_T1000E_NRF52840)
+  #define AGN_VBAT_PIN PIN_A0             // on the sensor supply, which the variant leaves on
+  #define AGN_VBAT_MV_SCALE 1.7578f       // x 2.0
+#elif defined(AGN_BOARD_SEEED_SOLAR_NRF52840)
+  #define AGN_VBAT_PIN PIN_VBAT
+  #define AGN_VBAT_MV_SCALE 2.6367f       // x 3.0
 #elif defined(AGN_BOARD_HELTEC_T114_NRF52840)
   #define AGN_VBAT_PIN 4                  // P0.04 (AIN2): 4.9:1 divider
   #define AGN_VBAT_EN  6                  // drive HIGH to connect the divider
@@ -359,12 +369,19 @@ static void rf_save(const RadioCfg& c) {
   #define AGN_VBAT_MV_SCALE 4.3066f       // 3600 mV / 4096 x 4.9, so usable without `batt cal`
 #elif defined(AGN_BOARD_GENERIC_PROMICRO_NRF52840)
   #define AGN_VBAT_PIN BATTERY_PIN        // faketec variant names it BATTERY_PIN (17)
+  // No factor: two boards measured 1.35 and 1.38, MeshCore assumes 1.82. Needs `batt cal`.
 #elif defined(AGN_BOARD_HELTEC_V3_ESP32S3)
   #define AGN_VBAT_PIN 1                  // 390k/100k divider
   #define AGN_VBAT_EN  37
   #define AGN_VBAT_EN_AUTO                // on-level differs by board revision (V3.2 inverted it)
   #define AGN_VBAT_SETTLE_US 10000        // high-resistance divider
-  #define AGN_VBAT_MV_SCALE 4.9f          // read in calibrated mV, so usable without `batt cal`
+  #define AGN_VBAT_MV_SCALE 5.0715f       // 4.9, and 3.5 % for the load: MeshCore's for the same circuit on the V4
+#elif defined(AGN_BOARD_HELTEC_V4_ESP32S3)
+  #define AGN_VBAT_PIN 1                  // 390k/100k divider, as on the V3
+  #define AGN_VBAT_EN  37
+  #define AGN_VBAT_EN_ON HIGH
+  #define AGN_VBAT_SETTLE_US 10000
+  #define AGN_VBAT_MV_SCALE 5.0715f
 #elif defined(AGN_BOARD_LILYGO_TLORAV21_ESP32)
   #define AGN_VBAT_PIN 35                 // half the battery voltage
   #define AGN_VBAT_MV_SCALE 2.0f          // read in calibrated mV, so usable without `batt cal`
@@ -387,7 +404,8 @@ struct __attribute__((packed)) BattStore { uint32_t magic; float scale; };
   #define AGN_VBAT_SETTLE_US 200
 #endif
 static float    batt_scale   = AGN_VBAT_MV_SCALE;    // mV per ADC count; 0 = uncalibrated
-static uint16_t batt_last_mv = 0;       // refreshed ~60 s; heartbeat prints this
+static uint16_t batt_last_mv = 0;       // refreshed ~60 s; heartbeat prints this. 0 = not known
+static const uint16_t BATT_NONE_MV = 2000;   // below this no battery is connected: none runs a node
 
 static uint16_t batt_raw() {
 #ifdef AGN_VBAT_PIN
@@ -500,7 +518,8 @@ static void node_cfg_save() {
 }
 
 static void batt_refresh() {            // cheap cached read for heartbeat/info
-    batt_last_mv = (batt_scale > 0.0f) ? (uint16_t)(batt_raw() * batt_scale) : 0;
+    const float mv = batt_scale > 0.0f ? batt_raw() * batt_scale : 0.0f;
+    batt_last_mv = mv >= BATT_NONE_MV ? (uint16_t)mv : 0;
 }
 
 // --- power settings for unattended (solar) nodes ---------------------------------
@@ -508,7 +527,7 @@ static void batt_refresh() {            // cheap cached read for heartbeat/info
 // low-battery cut-off: below `cut` mV the node stops its radio and sleeps, checking the
 // battery once a minute, and reboots into normal service at `resume` mV. Both are off by
 // default and both need nothing but this node: a cut-off only acts on a calibrated
-// battery reading (`batt cal`), so a board without battery sense never trips it.
+// battery reading, so a board without battery sense never trips it.
 static const char     PWR_PATH[]  = "/agn_pwr.cfg";
 static const uint32_t PWR_MAGIC   = 0x52574741;   // "AGWR"
 struct __attribute__((packed)) PwrStore { uint32_t magic; uint8_t sleep; uint16_t cut_mv; uint16_t resume_mv; };
@@ -1467,7 +1486,7 @@ static void send_beacon() {
     pl.hw_class = 0;                         // 0 = RAK4631
     // Battery rides the formerly-reserved byte: free 1-hop telemetry at beacon
     // cadence (feeds nbrdump/the map); multi-hop telemetry is Phase B's TELEM.
-    pl.batt_pct_plus1 = (batt_scale > 0.0f) ? (uint8_t)(batt_pct(batt_last_mv) + 1) : 0;
+    pl.batt_pct_plus1 = batt_last_mv ? (uint8_t)(batt_pct(batt_last_mv) + 1) : 0;
     pl.uptime_s = (uint16_t)((millis() - boot_ms) / 1000u);
 
     memcpy(frame, &link, sizeof(link));
@@ -2123,7 +2142,7 @@ static const uint32_t STATUS_REPLY_COOLDOWN_MS = 30000;
 
 static void telem_flood_batt() {
     // Uncalibrated: battery unknown (0), sent only for the sake of the location.
-    uint8_t pp1 = (batt_scale > 0.0f) ? (uint8_t)(batt_pct(batt_last_mv) + 1) : 0;
+    uint8_t pp1 = batt_last_mv ? (uint8_t)(batt_pct(batt_last_mv) + 1) : 0;
     uint8_t m[8];
     uint16_t n = mesh::telem_build_batt(batt_last_mv, pp1, my_cell, m, sizeof(m));
     if (n) send_loc_flood(m, n, DEFAULT_TTL, PKT_TELEM);
@@ -2137,6 +2156,14 @@ static bool node_companion() {
     if (ble_advertising) return true;
 #endif
     return kiss_mode || kiss_pause.active();
+}
+
+// The noise figure needs about 6 s of listening after a start or a receiver reset.
+static const char* agc_line(char* l, size_t cap) {
+    char n[12]; if (radio.noise_dbm()) snprintf(n, sizeof(n), "%d", (int)radio.noise_dbm()); else snprintf(n, sizeof(n), "?");
+    snprintf(l, cap, "rx noise=%s agc=%s resets=%lu took=%lums", n, radio.agc_reset_on() ? "on" : "off",
+             (unsigned long)radio.agc_reset_count(), (unsigned long)radio.agc_reset_ms());
+    return l;
 }
 
 // `[loc] <id> cell=<6 characters>|none`, the line the controller and the set-up page read.
@@ -2153,7 +2180,7 @@ static void telem_print_status(node_id_t origin, const mesh::TelemMsg& m) {
     if (ble_connected && !ble_rnode_on()) bleuart.println(line);
 #endif
     Serial.println(line);
-    if (m.has_settings) {   // `[set] <id> lowbatt=<cut>/<resume>|off beacon=<s>|auto sleep=0|1 [board=<name>|#<number>]`
+    if (m.has_settings) {   // `[set] <id> lowbatt=<cut>/<resume>|off beacon=<s>|auto sleep=0|1 [board=<name>|#<number>] [noise=<dBm>]`
         char lb[16], bc[8];
         if (m.cut_mv) snprintf(lb, sizeof(lb), "%u/%u", (unsigned)m.cut_mv, (unsigned)m.resume_mv);
         else snprintf(lb, sizeof(lb), "off");
@@ -2165,6 +2192,7 @@ static void telem_print_status(node_id_t origin, const mesh::TelemMsg& m) {
             if (bn) snprintf(line + k, sizeof(line) - k, " board=%s", bn);
             else snprintf(line + k, sizeof(line) - k, " board=#%u", (unsigned)m.board);
         }
+        if (m.noise) { size_t k = strlen(line); snprintf(line + k, sizeof(line) - k, " noise=%d", (int)m.noise); }
 #ifdef AGN_BLE
         if (ble_connected && !ble_rnode_on()) bleuart.println(line);
 #endif
@@ -2251,7 +2279,7 @@ static void on_telem_rx(const uint8_t* buf, uint16_t len, const NetHeader& net, 
                     }
                 }
                 uint8_t r[MAX_PAYLOAD - HEADER_BYTES];
-                uint8_t pp1 = (batt_scale > 0.0f) ? (uint8_t)(batt_pct(batt_last_mv) + 1) : 0;
+                uint8_t pp1 = batt_last_mv ? (uint8_t)(batt_pct(batt_last_mv) + 1) : 0;
                 uint8_t flags = node_companion() ? mesh::TELEM_FLAG_COMPANION : 0;
 #ifdef AGN_BLE
                 if (ble_advertising) flags |= mesh::TELEM_FLAG_BLE;   // proof-of-config: report advertising state
@@ -2259,7 +2287,7 @@ static void on_telem_rx(const uint8_t* buf, uint16_t len, const NetHeader& net, 
                 mesh::TelemSettings set;            // what the reply does not otherwise show
                 set.cut_mv = pwr_cut_mv; set.resume_mv = pwr_resume_mv;
                 set.beacon_s = (uint16_t)(net_beacon_cfg / 1000); set.sleep = pwr_sleep;
-                set.board = AGN_BOARD_ID;
+                set.board = AGN_BOARD_ID; set.noise = radio.noise_dbm();
                 uint16_t rlen = mesh::telem_build_reply(batt_last_mv, pp1,
                         (uint16_t)((millis() - boot_ms) / 60000u),
                         radio.config().power_dbm, radio.config().sf, flags, AGN_FW_VERSION,
@@ -3260,6 +3288,7 @@ static void print_info() {
     Serial.println(dl);
     snprintf(dl, sizeof(dl), "radio restarts=%lu lateirq=%lu", (unsigned long)radio.recover_count(), (unsigned long)radio.late_irq_count());
     Serial.println(dl);
+    Serial.println(agc_line(dl, sizeof(dl)));
 #ifdef AGN_VBAT_PIN
     if (batt_scale > 0.0f) {
         snprintf(l, sizeof(l), "batt mv=%u pct=%u", (unsigned)batt_last_mv,
@@ -3607,6 +3636,11 @@ static void handle_command(char* line) {
             snprintf(l, sizeof(l), "batt raw=%u UNCALIBRATED — batt cal <measured_mV>", (unsigned)raw);
         }
         Serial.println(l);
+#ifdef AGN_BOARD_GENERIC_PROMICRO_NRF52840
+        // The chip's own supply input: the battery itself if the board feeds it there, whatever its resistors.
+        snprintf(l, sizeof(l), "[batt] chip supply %u mV", (unsigned)(analogReadVDDHDIV5() * 5 * 3600 / 4096));
+        Serial.println(l);
+#endif
 #endif
     } else if (!strcmp(cmd, "pub")) {          // pub — this node's own pubkey + id (provisioning)
         char idhx[33]; nid_hex(my_id, idhx);
@@ -3786,6 +3820,12 @@ static void handle_command(char* line) {
                 Serial.println(l);
             }
         }
+    } else if (!strcmp(cmd, "agc")) {          // agc [on|off|reset]: receiver reset, and the noise it hears
+        char* a = strtok(nullptr, " ");
+        if (a && !strcmp(a, "on"))  radio.set_agc_reset(true);
+        if (a && !strcmp(a, "off")) radio.set_agc_reset(false);
+        if (a && !strcmp(a, "reset")) { radio.agc_reset_soon(); Serial.println("agc: reset as soon as the radio is idle"); return; }
+        char m[80]; Serial.println(agc_line(m, sizeof(m)));
     } else if (!strcmp(cmd, "cad")) {          // cad [on|off] — CSMA listen-before-talk
         char* a = strtok(nullptr, " ");
         if (a && !strcmp(a, "on"))  radio.set_cad(true);
@@ -3859,6 +3899,7 @@ static void handle_command(char* line) {
     } else if (!strcmp(cmd, "help")) {
         Serial.println("send <id> <msg> | block/unblock <id> | info | sbegin <len> <crc> | sdata <hex> | xfer <id> | dump | tunnel");
         Serial.println("rf [show] | rf <freq|bw|sf|cr|power|sync|preamble> <val> | rf apply | rf revert | rf default");
+        Serial.println("agc [on|off|reset]   (receiver reset every 5 min; noise in dBm)");
         Serial.println("cad [on|off]   (CSMA listen-before-talk; counters in `info`)");
         Serial.println("register <idhex> | resolve <idhex> | dirdump | nbrdump | batt [cal <mV>] | net [beacon <s>|auto] | loc [<cell>|off] | trace [on|off] | status <id> | battdump | kiss [<id>|off] | pub | anndump | ctrlkey [<64hex>|clear] | ctrlsend <hex>");
 #ifdef AGN_BLE
@@ -4617,7 +4658,7 @@ static void agn_loop_once() {
     // soon), then every ~6 h with jitter — 4 tiny floods/day (plan §6).
     if (next_batt_flood_ms == 0) next_batt_flood_ms = millis() + 120000;
     if (cell_changed) { cell_changed = false; cell_flood = true; next_batt_flood_ms = millis() + 3000; }
-    if ((batt_scale > 0.0f || my_cell || cell_flood) && (int32_t)(millis() - next_batt_flood_ms) >= 0) {
+    if ((batt_last_mv || my_cell || cell_flood) && (int32_t)(millis() - next_batt_flood_ms) >= 0) {
         cell_flood = false;
         telem_flood_batt();
         next_batt_flood_ms = millis() + TELEM_BATT_PERIOD_MS + (uint32_t)random(0, 1800000);

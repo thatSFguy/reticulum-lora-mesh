@@ -124,7 +124,7 @@ must be at least 150 above it). After three readings a minute apart under the cu
 node stops BLE, puts the radio to sleep and sleeps itself, reading the battery once a
 minute; at the resume level it reboots into normal service. A key press at the USB
 console also reboots it. Off by default. It acts only on a calibrated battery reading
-(`batt cal <mV>`) of at least 2500 mV, so a board with no battery on the sense pin never
+(built in for most boards, `batt cal <mV>` on a generic Pro Micro) of at least 2500 mV, so a board with no battery on the sense pin never
 trips it. While cut off the node hears nothing: it cannot be reached over LoRa until the
 battery recovers.
 
@@ -164,6 +164,10 @@ After the settings comes one byte for the board the firmware was built for
 it is newer than the gateway's firmware. `info` prints it as a `board` line. The app and the
 set-up page use it to choose the image for a firmware update. Both the node and the gateway
 need firmware that has it.
+
+Then one byte for the noise the node's radio hears with nothing on the air, printed as
+`noise=-113` (dBm) once it is known. About -115 is a quiet place. `info` prints it in its
+`rx noise=` line, with the receiver resets (`agc [on|off|reset]`).
 
 This means **no new radio code** is needed for remote config — only the signed-control
 envelope and key handling. The risky part isn't applying a setting; it's applying a

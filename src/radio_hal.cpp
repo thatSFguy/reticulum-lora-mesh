@@ -239,6 +239,16 @@ void RadioHal::recover() {
     else          { recover_failed_ = 0; next_cad_ms_ = millis() + (uint32_t)random(0, 50); }
 }
 
+void RadioHal::agc_reset() {
+    if (busy() || dio1_flag_ || refused_ || receiving()) return;
+    agc_want_ = false;
+    const uint32_t t0 = agc_ms_ = millis();
+    if (configure() == RADIOLIB_ERR_NONE) arm_rx(); else refused_ = true;
+    dio1_flag_ = false;                  // nothing the chip signalled before its reset counts
+    noise_.restart();
+    agc_count_++; agc_took_ms_ = millis() - t0;
+}
+
 // Re-apply PHY parameters to a running radio. Each setter is checked; on the first
 // failure we bail WITHOUT updating cfg_ (so config() still reflects what's actually
 // on the air) and the caller can report the error. On success the new values stick
@@ -392,6 +402,15 @@ bool RadioHal::poll() {
         good_rx_ms_ = millis();
         if (trim_.silent()) { if (radio_.setFrequency(carrier_mhz(cfg_.freq_hz)) != RADIOLIB_ERR_NONE) refused_ = true; arm_rx(); }
     }
+
+    if (state_ == RX && !dio1_flag_ && !refused_ && noise_.due(millis())) {
+#if defined(AGN_RADIO_LR1110) || defined(AGN_RADIO_SX1276)
+        noise_.add(radio_.getRSSI(false, true), millis());     // true: leave the radio in receive
+#else
+        noise_.add(radio_.getRSSI(false), millis());
+#endif
+    }
+    if (agc_want_ || (agc_on_ && (uint32_t)(millis() - agc_ms_) >= AGC_RESET_MS)) agc_reset();
 
     if (!dio1_flag_) return false;
     dio1_flag_ = false;

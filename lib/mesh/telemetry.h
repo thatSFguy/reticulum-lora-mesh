@@ -19,7 +19,7 @@
 //   QUERY  : u8 kind=2 | id[16] target
 //   REPLY  : u8 kind=3 | u16 mv | u8 pct_plus1 | u16 uptime_min | i8 power_dbm | u8 sf |
 //            u8 flags | u8 fw_len | fw_len×char | u8 n_nbrs |
-//            n×{id[16], u8 q_rx, u8 q_tx, i8 snr, i16 rssi} [| cell[4] [| settings[7] [| u8 board]]]
+//            n×{id[16], u8 q_rx, u8 q_tx, i8 snr, i16 rssi} [| cell[4] [| settings[7] [| u8 board [| i8 noise]]]]
 // cell: where the node is, as a ~1 km map cell (cell.h). Left out when none is set and no
 //   settings follow; all zero = none. Firmware up to v0.18.0-78 ignores the extra bytes.
 // settings (since v0.19.0-6): u16 lowbatt cut-off mV (0 = off) | u16 resume mV | u16 beacon
@@ -27,6 +27,7 @@
 //   status reply does not otherwise show. Readers before it see only the cell (zero = none) and
 //   ignore the rest.
 // board (since v0.20.0-7): the board the firmware was built for (board_id.h). Older readers ignore it.
+// noise (since v0.22.0-3): what the radio hears with nothing on the air, dBm; 0 = not known. Same.
 // flags bit0 = node is a companion (a phone or computer can attach: RNode mode or Bluetooth is
 //   on), otherwise a repeater. Up to v0.18.0-77 this bit was a "mobile" flag set by hand, so a
 //   reader also takes bit1 (Bluetooth on) for a companion.
@@ -82,6 +83,7 @@ struct TelemMsg {
     uint16_t  beacon_s    = 0;     // REPLY — beacon interval set, 0 = automatic
     bool      sleep       = false; // REPLY — sleeps between radio events
     uint8_t   board       = 0;     // REPLY — BoardId (board_id.h), 0 = not said
+    int8_t    noise       = 0;     // REPLY — dBm, 0 = not said
 };
 
 // A node's settings for a REPLY (see the wire layout above).
@@ -89,9 +91,11 @@ struct TelemSettings {
     uint16_t cut_mv = 0, resume_mv = 0, beacon_s = 0;
     bool     sleep = false;
     uint8_t  board = 0;            // BoardId (board_id.h)
+    int8_t   noise = 0;            // dBm, 0 = not known
 };
 constexpr uint8_t TELEM_SETTINGS_BYTES = 7;
 constexpr uint8_t TELEM_BOARD_BYTES    = 1;   // follows the settings
+constexpr uint8_t TELEM_NOISE_BYTES    = 1;   // follows the board
 
 // Builders return bytes written, or 0 if `cap` is too small / args out of range.
 // `cell` is the location (cell.h) or 0 for none.
