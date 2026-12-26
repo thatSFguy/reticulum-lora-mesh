@@ -242,7 +242,10 @@ const tests = {
     const hears = async (...n) => { await fresh({ snap: withNode(NEAR, { status: F.status({ id: NEAR, name: 'Ridge', nbrs: n.map(([rssi, snr]) => F.nbr({ id: OLD, rssi, snr })) }) }) }); await pickNode(NEAR); return text('#dinfo'); };
     assert.match(await hears([-68, -4], [-60, 2], [-30, 12]), /about -69 dBm · very high/);
     assert.match(await hears([-101, 3]), /about -106 dBm · normal/); assert.match(await hears([-97, 0]), /about -100 dBm · high/);
-    assert.match(await hears([-60, 11]), /-71 dBm or lower · only strong neighbours/); assert.match(await hears([-105, 9]), /-115 dBm or lower · normal/);
+    assert.match(await hears([-60, 11]), /not known: it hears only strong neighbours/); assert.match(await hears([-105, 9]), /below -115 dBm · normal/);
+    // only strong ones now: the last measurement counts, for a day
+    const later = async (age, dbm) => { const s = withNode(NEAR, { status: F.status({ id: NEAR, name: 'Ridge', nbrs: [F.nbr({ id: OLD, rssi: -47, snr: 11 })] }) }); s.nodes[NEAR].noise = [s.now - age, dbm]; await fresh({ snap: s }); await pickNode(NEAR); return text('#dinfo'); };
+    assert.match(await later(1800, -86), /about -86 dBm · very high.*measured 30 min ago/); assert.match(await later(90000, -86), /not known/); assert.match(await later(1800, -40), /not known/);
     assert.doesNotMatch(await hears(), /Noise/); assert.doesNotMatch(await hears([null, null]), /Noise/);
   },
   async 'every board has one name everywhere'() {

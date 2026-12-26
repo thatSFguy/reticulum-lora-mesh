@@ -417,14 +417,17 @@ function renderNetTable() {
 // The noise a node hears, from its neighbours' signal and SNR. The signal strength includes the noise, and
 // the SNR reads at most about 12, so a strong neighbour gives a figure that is too high, never too low:
 // the lowest is nearest the truth, and only a weak neighbour gives it exactly.
-function noiseLine(nbrs) {
+// Without a weak one now, the last time there was one counts (`past`: when, dBm), for a day.
+function noiseLine(nbrs, past) {
   const all = (nbrs || []).filter((x) => x.rssi && x.snr != null).map((x) => ({ n: Math.round(x.rssi - 10 * Math.log10(1 + 10 ** (x.snr / 10))), snr: x.snr }));
   if (!all.length) return '';
-  const best = all.reduce((a, b) => (b.n < a.n ? b : a)), exact = best.snr <= 6;
-  const verdict = best.n < -105 ? 'normal'
-    : !exact ? '<span class="muted">only strong neighbours, so no exact figure</span>'
-    : best.n >= -90 ? '<span class="err">very high: it hears only strong nodes</span>' : '<span class="warn">high: weak nodes get lost</span>';
-  return `<dt title="Worked out from the signal and SNR of its neighbours. About -115 dBm is a quiet place.">Noise</dt><dd>${exact ? 'about ' : ''}${best.n} dBm${exact ? '' : ' or lower'} · ${verdict}</dd>`;
+  const best = all.reduce((a, b) => (b.n < a.n ? b : a));
+  const old = best.snr > 6 && past && gw && gw.now - past[0] < 86400 && past[1] <= best.n ? past : null;
+  const n = old ? old[1] : best.n, exact = best.snr <= 6 || old;
+  const verdict = n < -105 ? 'normal' : n >= -90 ? '<span class="err">very high: it hears only strong nodes</span>' : '<span class="warn">high: weak nodes get lost</span>';
+  const says = exact ? `about ${n} dBm · ${verdict}${old ? ` <span class="muted">· measured ${ago(old[0], gw.now)}, only strong neighbours since</span>` : ''}`
+    : n < -105 ? `below ${n} dBm · normal` : '<span class="muted">not known: it hears only strong neighbours now, and they hide it</span>';
+  return `<dt title="Worked out from the signal and SNR of its neighbours. About -115 dBm is a quiet place.">Noise</dt><dd>${says}</dd>`;
 }
 
 // The settings form is drawn only when the node or what it may do changes, so typing is not lost.
@@ -453,7 +456,7 @@ function renderDetail() {
       <dt>Firmware</dt><dd>${esc(s.fw || '—')}</dd>
       ${s.board ? `<dt>Board</dt><dd>${esc(boardLabel(s.board))}</dd>` : ''}
       <dt>Power</dt><dd>${s.power_dbm != null ? s.power_dbm + ' dBm' : '—'}${s.sf ? ` · SF${s.sf}` : ''}${v.power_kept != null ? ` · ${v.power_kept} dBm set here, kept while the app runs` : ''}</dd>
-      ${noiseLine(s.nbrs)}
+      ${noiseLine(s.nbrs, v.noise)}
       <dt>Location</dt><dd>${s.cell ? esc(s.cell) : '<span class="muted">not set</span>'}</dd>
       <dt>On the map</dt><dd>${mapLine(v)}</dd>
       <dt>Heard</dt><dd>${heardCell(v)}${!v.is_gateway && gw.running ? ` · <button class="link" id="asknow">ask now</button>` : ''}</dd>

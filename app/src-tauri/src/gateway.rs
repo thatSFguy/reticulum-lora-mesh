@@ -88,6 +88,8 @@ pub struct NodeView {
     pub status: Option<RemoteStatus>,
     /// When that status was heard, unix seconds
     pub status_ts: Option<u64>,
+    /// The last time its noise could be measured: unix seconds, dBm
+    pub noise: Option<(u64, i32)>,
     /// Newest battery broadcast, and when the gateway got it (its own age is inside)
     pub batt: Option<BattReport>,
     pub batt_ts: Option<u64>,
@@ -250,7 +252,7 @@ fn decorate(mut s: Snapshot, acl: &Acl, key_pub: &Arc<Mutex<Option<String>>>) ->
 pub fn from_history(conn: &rusqlite::Connection) -> BTreeMap<String, NodeView> {
     let mut m = BTreeMap::new();
     for (ts, _via, s) in db::latest(conn).unwrap_or_default() {
-        m.insert(s.id.clone(), NodeView { id: s.id.clone(), status_ts: Some(ts), status: Some(s), ..Default::default() });
+        m.insert(s.id.clone(), NodeView { id: s.id.clone(), status_ts: Some(ts), noise: db::last_noise(conn, &s.id), status: Some(s), ..Default::default() });
     }
     m
 }
@@ -431,6 +433,7 @@ fn run(
                 let v = st.nodes.entry(n.id.clone()).or_insert_with(|| NodeView { id: n.id.clone(), ..Default::default() });
                 v.is_gateway = true;
                 v.hops = Some(0);
+                v.noise = db::exact_noise(&s.nbrs).map(|n| (now(), n)).or(v.noise);
                 v.status = Some(s);
                 v.status_ts = Some(ts);
                 changed = true;
@@ -658,6 +661,7 @@ fn apply(
             let v = st.nodes.entry(s.id.clone()).or_insert_with(|| NodeView { id: s.id.clone(), ..Default::default() });
             v.answered += 1;
             v.missed_in_row = 0;
+            v.noise = db::exact_noise(&s.nbrs).map(|n| (now(), n)).or(v.noise);
             v.status = Some(s);
             v.status_ts = Some(ts);
             true

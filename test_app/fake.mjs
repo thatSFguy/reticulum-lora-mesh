@@ -13,7 +13,7 @@ export const settings = like('console.rs', 'Settings', { lowbatt: [0, 0], beacon
 export const status = like('console.rs', 'RemoteStatus', { id: '', fw: '0.20.0', up_min: 500, sf: 7, power_dbm: 20, batt_mv: 3900, batt_pct: 70, role: 'repeater', ble: false, name: null, cell: null, settings: null, board: null, nbrs: [] });
 export const pending = like('gateway.rs', 'Pending', { what: 'Name', value: 'x', cmd: 7, counter: 1, sent_ts: 0, flooded: true, dbm: null, keep: false, db_row: 1 });
 export const outcome = like('gateway.rs', 'Outcome', { what: 'Name', value: 'x', result: 'applied', note: null, ts: 0, confirm_until: null, dbm: null });
-export const node = like('gateway.rs', 'NodeView', { id: '', status: null, status_ts: null, batt: null, batt_ts: null, asked: 5, answered: 5, missed_in_row: 0, last_asked: null, hops: 1, is_gateway: false,
+export const node = like('gateway.rs', 'NodeView', { id: '', status: null, status_ts: null, noise: null, batt: null, batt_ts: null, asked: 5, answered: 5, missed_in_row: 0, last_asked: null, hops: 1, is_gateway: false,
   pub_hex: null, verified: true, acl: 'allowed', pending: null, last: null, power_kept: null, power_sent_ts: null });
 export const fw = like('fwup.rs', 'View', { target: NEAR, image: 'RAK4631 (0.20.0)', size: 352000, hash: 'ab', total: 1834, have: 612, phase: 'sending', text: '612 of 1834 chunks', started_ts: 0, rate: 168, eta_s: 1400, install: null });
 export const step = like('install.rs', 'Step', { name: '', state: 'todo' });
