@@ -107,6 +107,31 @@ pub fn place(c: &Connection, id: &str, pos: Option<(f64, f64)>, ts: u64) -> Resu
     .map_err(|e| e.to_string())
 }
 
+/// The noise at a node, exact only from a neighbour it hears weakly (SNR of 6 or less): the signal
+/// strength includes the noise, and the SNR of a strong one reads at most about 12.
+pub fn exact_noise(nbrs: &[Neighbor]) -> Option<i32> {
+    nbrs.iter()
+        .filter_map(|n| Some((n.rssi.filter(|r| *r != 0)? as f64, n.snr.filter(|s| *s <= 6)? as f64)))
+        .map(|(rssi, snr)| (rssi - 10.0 * (1.0 + 10f64.powf(snr / 10.0)).log10()).round() as i32)
+        .min()
+}
+
+/// The last time a node's noise could be measured: when, and dBm
+pub fn last_noise(c: &Connection, id: &str) -> Option<(u64, i32)> {
+    let ts: i64 = c
+        .query_row("SELECT MAX(ts) FROM link WHERE src = ?1 AND snr <= 6 AND rssi != 0", params![id], |r| r.get(0))
+        .ok()?;
+    let mut q = c.prepare("SELECT dst,q_rx,q_tx,rssi,snr FROM link WHERE src = ?1 AND ts = ?2").ok()?;
+    let nbrs: Vec<Neighbor> = q
+        .query_map(params![id, ts], |r| {
+            Ok(Neighbor { id: r.get(0)?, q_rx: r.get(1)?, q_tx: r.get(2)?, rssi: r.get(3)?, snr: r.get(4)? })
+        })
+        .ok()?
+        .filter_map(Result::ok)
+        .collect();
+    exact_noise(&nbrs).map(|n| (ts as u64, n))
+}
+
 /// The newest status of every node, with its neighbours: what the app knew when it last ran.
 pub fn latest(c: &Connection) -> Result<Vec<(u64, String, RemoteStatus)>, String> {
     let mut q = c
@@ -134,6 +159,7 @@ pub fn latest(c: &Connection) -> Result<Vec<(u64, String, RemoteStatus)>, String
                     cell: r.get(12)?,
                     settings: None,   // not kept: shown from the newest reply only
                     board: None,      // the page remembers it
+                    noise_dbm: None,
                     nbrs: Vec::new(),
                 },
             ))
@@ -160,6 +186,20 @@ pub fn latest(c: &Connection) -> Result<Vec<(u64, String, RemoteStatus)>, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remembers_the_last_exact_noise() {
+        let c = open(Path::new(":memory:")).unwrap();
+        let n = |rssi, snr| Neighbor { id: format!("N{rssi}"), q_rx: 90, q_tx: None, rssi: Some(rssi), snr: Some(snr) };
+        let mut s = RemoteStatus { id: "A".into(), nbrs: vec![n(-46, 11)], ..Default::default() };
+        add_status(&c, 100, "air", &s).unwrap();
+        assert_eq!(last_noise(&c, "A"), None);
+        s.nbrs.push(n(-85, -8));
+        add_status(&c, 200, "air", &s).unwrap();
+        s.nbrs.pop();
+        add_status(&c, 300, "air", &s).unwrap();
+        assert_eq!(last_noise(&c, "A"), Some((200, -86)));
+    }
 
     #[test]
     fn keeps_and_returns_the_newest() {
