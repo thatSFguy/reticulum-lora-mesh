@@ -15,6 +15,8 @@ pub struct NodeInfo {
     pub built: Option<String>,
     /// The board the firmware is for, "generic-promicro-nrf52840"; None on older firmware
     pub board: Option<String>,
+    /// Noise its radio measured with nothing on the air, dBm; None from firmware that does not
+    pub noise_dbm: Option<i32>,
     pub name: Option<String>,
     /// "companion" or "repeater". None on firmware before 0.18.0-78, which did not say.
     pub role: Option<String>,
@@ -132,6 +134,8 @@ pub fn parse(text: &str) -> Option<NodeInfo> {
             });
         } else if t.starts_with("radio restarts=") {
             n.radio_restarts = num(t, "restarts");
+        } else if t.starts_with("rx noise=") {
+            n.noise_dbm = num(t, "noise");
         } else if t.starts_with("arq ") {
             n.arq_dropped = num(t, "dropped");
         } else if t.starts_with("batt mv=") {
@@ -230,6 +234,8 @@ pub struct RemoteStatus {
     pub settings: Option<Settings>,
     /// The board its firmware is for; None from older firmware (its own or the gateway's)
     pub board: Option<String>,
+    /// Noise its radio measured with nothing on the air, dBm; None from firmware that does not
+    pub noise_dbm: Option<i32>,
     pub nbrs: Vec<Neighbor>,
 }
 
@@ -290,7 +296,7 @@ pub struct Stream {
     /// `[loc]` comes just before `[status]`
     loc: Option<(String, Option<String>)>,
     /// and `[set]` between them
-    set: Option<(String, Settings, Option<String>)>,
+    set: Option<(String, Settings, Option<String>, Option<i32>)>,
 }
 
 impl Stream {
@@ -330,7 +336,7 @@ impl Stream {
         } else if let Some(rest) = t.strip_prefix("[set] ") {
             let id = rest.split_whitespace().next().unwrap_or("");
             if is_id(id) {
-                self.set = Some((id.to_ascii_uppercase(), parse_set(t), kv(t, "board").map(str::to_string)));
+                self.set = Some((id.to_ascii_uppercase(), parse_set(t), kv(t, "board").map(str::to_string), num(t, "noise")));
             }
         } else if let Some(rest) = t.strip_prefix("[status] ") {
             let id = rest.split_whitespace().next().unwrap_or("");
@@ -352,9 +358,9 @@ impl Stream {
                 Some((lid, c)) if lid == id => c,
                 _ => None,
             };
-            let (settings, board) = match self.set.take() {
-                Some((sid, s, b)) if sid == id => (Some(s), b),
-                _ => (None, None),
+            let (settings, board, noise_dbm) = match self.set.take() {
+                Some((sid, s, b, n)) if sid == id => (Some(s), b, n),
+                _ => (None, None, None),
             };
             self.cur = Some(RemoteStatus {
                 fw: kv(t, "fw").map(str::to_string),
@@ -369,6 +375,7 @@ impl Stream {
                 cell,
                 settings,
                 board,
+                noise_dbm,
                 nbrs: Vec::new(),
                 id,
             });
@@ -515,7 +522,7 @@ mod tests {
         let mut ev = Vec::new();
         for l in [
             "[loc] 182EE698E679FC9A46DF08DF42DBC271 cell=none",
-            "[set] 182EE698E679FC9A46DF08DF42DBC271 lowbatt=3300/3600 beacon=auto sleep=1 board=generic-promicro-nrf52840",
+            "[set] 182EE698E679FC9A46DF08DF42DBC271 lowbatt=3300/3600 beacon=auto sleep=1 board=generic-promicro-nrf52840 noise=-86",
             "[status] 182EE698E679FC9A46DF08DF42DBC271 fw=0.19.0-6-g1 up=3min sf=7 pwr=22 batt=? role=repeater ble=0 name=MagMountNode",
             "[set] 3B48E8AD5DA138D6DCB1038046AAA9F5 lowbatt=off beacon=120 sleep=0",
             "[status] 3B48E8AD5DA138D6DCB1038046AAA9F5 fw=0.19.0-6-g1 up=3min sf=7 pwr=22 batt=? role=repeater ble=0 name=SeeedProDev",
@@ -530,6 +537,8 @@ mod tests {
         assert_eq!(s[0].settings, Some(Settings { lowbatt: Some((3300, 3600)), beacon_s: Some(0), sleep: Some(true) }));
         assert_eq!(s[1].settings, Some(Settings { lowbatt: Some((0, 0)), beacon_s: Some(120), sleep: Some(false) }));
         assert_eq!(s[0].board.as_deref(), Some("generic-promicro-nrf52840"));
+        assert_eq!((s[0].noise_dbm, s[1].noise_dbm), (Some(-86), None));
+        assert_eq!(parse("node 0558031D77264158D2CA4C64D8828AB4  name=x\nrx noise=-113 agc=on resets=2 took=31ms\n").unwrap().noise_dbm, Some(-113));
         assert_eq!((&s[1].board, &s[2].board), (&None, &None), "older firmware does not say");
         assert_eq!(s[2].settings, None, "firmware before 0.19.0-6 sends no [set]");
     }

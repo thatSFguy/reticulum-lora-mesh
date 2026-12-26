@@ -274,6 +274,7 @@ fn local_status(n: &NodeInfo) -> RemoteStatus {
         settings: (n.lowbatt.is_some() || n.sleep.is_some())
             .then(|| console::Settings { lowbatt: n.lowbatt, beacon_s: None, sleep: n.sleep }),
         board: n.board.clone(),
+        noise_dbm: n.noise_dbm,
         nbrs: n.nbrs.clone(),
     }
 }
