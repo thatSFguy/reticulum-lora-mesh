@@ -20,6 +20,7 @@
 #include "packet.h"
 #include "radio_watch.h"
 #include "freq_trim.h"
+#include "noise_floor.h"
 #include "board_config.h"
 
 // The radio chip is selected per-board in board_config.h. RadioLib's LR1110 and
@@ -166,6 +167,15 @@ public:
     int32_t  trim_hz() const      { return trim_.hz(); }
     int32_t  trim_known_hz() const { return trim_.known(); }
     void     set_trim_hz(int32_t hz) { trim_.set(hz); }
+    // What the radio hears with nothing on the air, dBm; 0 = not known yet.
+    int8_t   noise_dbm() const { return noise_.dbm(); }
+    // Set the receiver up again every few minutes: its automatic gain can stick after a strong
+    // signal and leave it nearly deaf (MeshCore's agc.reset.interval). Skipped while busy.
+    void     set_agc_reset(bool on)  { agc_on_ = on; agc_ms_ = millis(); }
+    bool     agc_reset_on() const    { return agc_on_; }
+    bool     agc_reset_now();                                  // false = busy, or the radio refused
+    uint32_t agc_reset_count() const { return agc_count_; }
+    uint32_t agc_reset_ms() const    { return agc_took_ms_; }  // how long the last one took
     uint32_t cad_count() const        { return cad_count_; }
     uint32_t cad_in_frame_count() const { return cad_in_frame_; }
     uint32_t cad_in_pre_count() const   { return cad_in_pre_; }
@@ -209,6 +219,10 @@ private:
     mesh::FreqTrim trim_;
     uint32_t good_rx_ms_ = 0;        // last good frame, or last change of the correction for want of one
     float    carrier_mhz(uint32_t hz) const { return (float)((double)((int64_t)hz + trim_.hz()) / 1.0e6); }
+    mesh::NoiseFloor noise_;
+    static const uint32_t AGC_RESET_MS = 300000;
+    bool     agc_on_ = true;
+    uint32_t agc_ms_ = 0, agc_count_ = 0, agc_took_ms_ = 0;
     uint32_t cad_count_ = 0, cad_in_frame_ = 0, cad_in_pre_ = 0, cad_defer_forced_ = 0;
     uint32_t tx_start_ms_ = 0, tx_starts_ = 0;
     uint32_t op_start_ms_ = 0, op_limit_ms_ = 0;   // the running transmission or scan (radio_watch.h)

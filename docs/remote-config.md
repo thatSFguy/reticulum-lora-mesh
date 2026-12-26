@@ -165,6 +165,10 @@ it is newer than the gateway's firmware. `info` prints it as a `board` line. The
 set-up page use it to choose the image for a firmware update. Both the node and the gateway
 need firmware that has it.
 
+Then one byte for the noise the node's radio hears with nothing on the air, printed as
+`noise=-113` (dBm) once it is known. About -115 is a quiet place. `info` prints it in its
+`rx noise=` line, with the receiver resets (`agc [on|off|reset]`).
+
 This means **no new radio code** is needed for remote config — only the signed-control
 envelope and key handling. The risky part isn't applying a setting; it's applying a
 *critical* one network-wide. That's §4.

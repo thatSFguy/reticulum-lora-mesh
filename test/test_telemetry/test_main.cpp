@@ -139,7 +139,7 @@ static void test_reply_with_settings() {
     const char* fw = "0.19.0-6-gabcdef"; const char* name = "a name of 20 letters";
     const uint16_t frame = 255 - 41;
     TelemSettings set; set.cut_mv = 3300; set.resume_mv = 3600; set.beacon_s = 120; set.sleep = true;
-    set.board = BOARD_WHY_2025BADGE_ESP32C6;
+    set.board = BOARD_WHY_2025BADGE_ESP32C6; set.noise = -113;
     uint8_t b[255]; TelemMsg m;
     for (uint32_t cell : { 0u, 0x80858694u }) {
         uint8_t k = telem_reply_room(fw, name, cell, frame, true);
@@ -156,6 +156,12 @@ static void test_reply_with_settings() {
         TEST_ASSERT_EQUAL_UINT16(120, m.beacon_s);
         TEST_ASSERT_TRUE(m.sleep);
         TEST_ASSERT_EQUAL_UINT8(BOARD_WHY_2025BADGE_ESP32C6, m.board);
+        TEST_ASSERT_EQUAL_INT8(-113, m.noise);
+        // firmware from before the noise byte
+        n = (uint16_t)(n - TELEM_NOISE_BYTES);
+        TEST_ASSERT_TRUE(telem_parse(b, n, &m));
+        TEST_ASSERT_EQUAL_UINT8(BOARD_WHY_2025BADGE_ESP32C6, m.board);
+        TEST_ASSERT_EQUAL_INT8(0, m.noise);
         // firmware from before the board byte: its settings, and no board
         n = (uint16_t)(n - TELEM_BOARD_BYTES);
         TEST_ASSERT_TRUE(telem_parse(b, n, &m));

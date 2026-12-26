@@ -2158,6 +2158,14 @@ static bool node_companion() {
     return kiss_mode || kiss_pause.active();
 }
 
+// The noise figure needs about 6 s of listening after a start or a receiver reset.
+static const char* agc_line(char* l, size_t cap) {
+    char n[12]; if (radio.noise_dbm()) snprintf(n, sizeof(n), "%d", (int)radio.noise_dbm()); else snprintf(n, sizeof(n), "?");
+    snprintf(l, cap, "rx noise=%s agc=%s resets=%lu took=%lums", n, radio.agc_reset_on() ? "on" : "off",
+             (unsigned long)radio.agc_reset_count(), (unsigned long)radio.agc_reset_ms());
+    return l;
+}
+
 // `[loc] <id> cell=<6 characters>|none`, the line the controller and the set-up page read.
 static const char* loc_line(node_id_t id, uint32_t cell, char* l, size_t cap) {
     char hx[33], t[mesh::CELL_TEXT + 1]; nid_hex(id, hx);
@@ -2172,7 +2180,7 @@ static void telem_print_status(node_id_t origin, const mesh::TelemMsg& m) {
     if (ble_connected && !ble_rnode_on()) bleuart.println(line);
 #endif
     Serial.println(line);
-    if (m.has_settings) {   // `[set] <id> lowbatt=<cut>/<resume>|off beacon=<s>|auto sleep=0|1 [board=<name>|#<number>]`
+    if (m.has_settings) {   // `[set] <id> lowbatt=<cut>/<resume>|off beacon=<s>|auto sleep=0|1 [board=<name>|#<number>] [noise=<dBm>]`
         char lb[16], bc[8];
         if (m.cut_mv) snprintf(lb, sizeof(lb), "%u/%u", (unsigned)m.cut_mv, (unsigned)m.resume_mv);
         else snprintf(lb, sizeof(lb), "off");
@@ -2184,6 +2192,7 @@ static void telem_print_status(node_id_t origin, const mesh::TelemMsg& m) {
             if (bn) snprintf(line + k, sizeof(line) - k, " board=%s", bn);
             else snprintf(line + k, sizeof(line) - k, " board=#%u", (unsigned)m.board);
         }
+        if (m.noise) { size_t k = strlen(line); snprintf(line + k, sizeof(line) - k, " noise=%d", (int)m.noise); }
 #ifdef AGN_BLE
         if (ble_connected && !ble_rnode_on()) bleuart.println(line);
 #endif
@@ -2278,7 +2287,7 @@ static void on_telem_rx(const uint8_t* buf, uint16_t len, const NetHeader& net, 
                 mesh::TelemSettings set;            // what the reply does not otherwise show
                 set.cut_mv = pwr_cut_mv; set.resume_mv = pwr_resume_mv;
                 set.beacon_s = (uint16_t)(net_beacon_cfg / 1000); set.sleep = pwr_sleep;
-                set.board = AGN_BOARD_ID;
+                set.board = AGN_BOARD_ID; set.noise = radio.noise_dbm();
                 uint16_t rlen = mesh::telem_build_reply(batt_last_mv, pp1,
                         (uint16_t)((millis() - boot_ms) / 60000u),
                         radio.config().power_dbm, radio.config().sf, flags, AGN_FW_VERSION,
@@ -3279,6 +3288,7 @@ static void print_info() {
     Serial.println(dl);
     snprintf(dl, sizeof(dl), "radio restarts=%lu lateirq=%lu", (unsigned long)radio.recover_count(), (unsigned long)radio.late_irq_count());
     Serial.println(dl);
+    Serial.println(agc_line(dl, sizeof(dl)));
 #ifdef AGN_VBAT_PIN
     if (batt_scale > 0.0f) {
         snprintf(l, sizeof(l), "batt mv=%u pct=%u", (unsigned)batt_last_mv,
@@ -3810,6 +3820,12 @@ static void handle_command(char* line) {
                 Serial.println(l);
             }
         }
+    } else if (!strcmp(cmd, "agc")) {          // agc [on|off|reset]: receiver reset, and the noise it hears
+        char* a = strtok(nullptr, " ");
+        if (a && !strcmp(a, "on"))  radio.set_agc_reset(true);
+        if (a && !strcmp(a, "off")) radio.set_agc_reset(false);
+        if (a && !strcmp(a, "reset") && !radio.agc_reset_now()) { Serial.println("agc: radio busy, try again"); return; }
+        char m[80]; Serial.println(agc_line(m, sizeof(m)));
     } else if (!strcmp(cmd, "cad")) {          // cad [on|off] — CSMA listen-before-talk
         char* a = strtok(nullptr, " ");
         if (a && !strcmp(a, "on"))  radio.set_cad(true);
@@ -3883,6 +3899,7 @@ static void handle_command(char* line) {
     } else if (!strcmp(cmd, "help")) {
         Serial.println("send <id> <msg> | block/unblock <id> | info | sbegin <len> <crc> | sdata <hex> | xfer <id> | dump | tunnel");
         Serial.println("rf [show] | rf <freq|bw|sf|cr|power|sync|preamble> <val> | rf apply | rf revert | rf default");
+        Serial.println("agc [on|off|reset]   (receiver reset every 5 min; noise in dBm)");
         Serial.println("cad [on|off]   (CSMA listen-before-talk; counters in `info`)");
         Serial.println("register <idhex> | resolve <idhex> | dirdump | nbrdump | batt [cal <mV>] | net [beacon <s>|auto] | loc [<cell>|off] | trace [on|off] | status <id> | battdump | kiss [<id>|off] | pub | anndump | ctrlkey [<64hex>|clear] | ctrlsend <hex>");
 #ifdef AGN_BLE
