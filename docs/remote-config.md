@@ -109,6 +109,7 @@ the node and not acknowledged.
 | 7 | controller key | the 32-byte public key that replaces the current one | `ctrlkey <hex>` |
 | 8, 9 | firmware manifest, install | see `lib/mesh/fwxfer.h` | |
 | 10 | location | 4 bytes, a map cell; all zero removes it (3.3) | `loc <cell>\|off` |
+| 11 | battery calibration | u16 mV, what a meter reads on the battery at that moment; the node scales its reading to it. Measure with USB unplugged: USB changes what some boards read. Refused by a board that cannot measure its battery | `batt cal <mV>` |
 
 Key 7 is signed by the key it replaces. A node given a key nobody holds can only be
 recovered at its USB or BLE console, so `rlmctl` exposes it in the HTTP API only, behind
@@ -124,7 +125,7 @@ must be at least 150 above it). After three readings a minute apart under the cu
 node stops BLE, puts the radio to sleep and sleeps itself, reading the battery once a
 minute; at the resume level it reboots into normal service. A key press at the USB
 console also reboots it. Off by default. It acts only on a calibrated battery reading
-(built in for most boards, `batt cal <mV>` on a generic Pro Micro) of at least 2500 mV, so a board with no battery on the sense pin never
+(built in for most boards, calibrated by the operator on a generic Pro Micro, from the console or by key 11) of at least 2500 mV, so a board with no battery on the sense pin never
 trips it. While cut off the node hears nothing: it cannot be reached over LoRa until the
 battery recovers.
 

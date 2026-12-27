@@ -9,7 +9,7 @@
 'use strict';
 const CTRL_DOMAIN = new TextEncoder().encode('AGN-CTRL-1');
 const FWX_CHUNK = 192, FWX_STATE = ['idle','erasing','receiving','staged','bad hash'];
-const SET_NAMES = {1:'restart',2:'name',3:'beacon interval',5:'sleep',6:'low-battery cut-off',7:'controller key',8:'firmware manifest',9:'firmware install',10:'location'};
+const SET_NAMES = {1:'restart',2:'name',3:'beacon interval',5:'sleep',6:'low-battery cut-off',7:'controller key',8:'firmware manifest',9:'firmware install',10:'location',11:'battery calibration'};
 const hexOf = b => [...b].map(x=>x.toString(16).padStart(2,'0')).join('');
 
 function rlog(m){ const el=$('remLog'); el.textContent=(el.textContent+m+'\n').split('\n').slice(-300).join('\n'); el.scrollTop=el.scrollHeight; }
@@ -237,6 +237,11 @@ $('rem_lb_set').onclick = () => { const t = remTarget(); if (!t) return;
   if (cut < 2800 || cut > 4000 || (res !== 0 && res < cut + 150)) { rlog('✗ cut-off: 2800 to 4000 mV; resume empty or at least cut-off + 150 mV'); return; }
   ctrlSet(t, 6, valU16(cut, res)); };
 lbPair($('rem_cut'), $('rem_res'));
+$('rem_batt_cal').onclick = () => { const t = remTarget(); if (!t) return;
+  let mv = +$('rem_batt').value; if (mv > 0 && mv < 10) mv *= 1000;      // volts, or mV
+  mv = Math.round(mv);
+  if (!(mv >= 2500 && mv <= 4500)) { rlog('✗ battery: what the meter shows, 2.5 to 4.5 V'); return; }
+  ctrlSet(t, 11, valU16(mv)); };
 $('rem_lb_off').onclick = () => { const t = remTarget(); if (t) ctrlSet(t, 6, valU16(0, 0)); };
 $('rem_loc_set').onclick = () => { const t = remTarget(); if (!t) return; const c = locCell($('rem_loc').value);
   if (!c) { rlog('✗ location: ' + LOC_BAD); return; }

@@ -46,6 +46,7 @@ enum CtrlSetKey : uint8_t {
     CTRL_SET_FW      = 8,   // firmware manifest: u32 image size | blake2b-224 of the image (28 bytes)
     CTRL_SET_FWGO    = 9,   // install the staged image with this blake2b-224 (28 bytes), then restart
     CTRL_SET_LOC     = 10,  // location: 4 bytes, a map cell (cell.h); all zero = none
+    CTRL_SET_BATTCAL = 11,  // u16 mV: what a meter reads on the battery now; the node scales its reading to it
 };
 constexpr uint16_t CTRL_SET_VAL = 32;
 

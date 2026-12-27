@@ -176,8 +176,9 @@ const tests = {
     assert.deepEqual(await ev(`['s-cut', 's-res', 's-beacon', 's-sleep'].map(i => document.getElementById(i).value)`), ['3400', '3750', '30', '1']);
     await type('#s-name', 'Hilltop'); await click('[data-send=name]'); await type('#s-power', '10'); await click('[data-send=power]');
     await type('#s-cut', '3200'); await click('[data-send=lowbatt][data-val="1"]'); await click('[data-send=lowbatt][data-val="0"]');
+    await type('#s-batt', '3,65'); await click('[data-send=battcal]');
     const sent = (await calls('node_command')).map(c => [c.id, c.what, c.value]);
-    assert.deepEqual(sent, [[NEAR, 'name', 'Hilltop'], [NEAR, 'power', '10'], [NEAR, 'lowbatt', { cutoff: 3200, resume: 3500 }], [NEAR, 'lowbatt', { cutoff: 0, resume: 0 }]]);
+    assert.deepEqual(sent, [[NEAR, 'name', 'Hilltop'], [NEAR, 'power', '10'], [NEAR, 'lowbatt', { cutoff: 3200, resume: 3500 }], [NEAR, 'lowbatt', { cutoff: 0, resume: 0 }], [NEAR, 'battcal', 3650]]);
   },
   async 'a node without a cut-off starts at 3300 / 3600'() {
     await fresh({ snap: withNode(NEAR, { status: F.status({ id: NEAR, name: 'Ridge', settings: F.settings() }) }) }); await pickNode(NEAR);
@@ -185,6 +186,7 @@ const tests = {
   },
   async 'bad values are refused before anything is sent'() {
     await fresh(); await pickNode(NEAR); await type('#s-cut', '2000'); await click('[data-send=lowbatt][data-val="1"]'); assert.match(await text('#setmsg'), /2800 to 4000/);
+    await type('#s-batt', '365'); await click('[data-send=battcal]'); assert.match(await text('#setmsg'), /2\.5 to 4\.5 V/);
     await type('#s-loc', 'nowhere'); await click('[data-send=loc]'); assert.match(await text('#setmsg'), /not a map cell/); assert.deepEqual(await calls('node_command'), []);
   },
   async 'typing is not lost when news arrives'() {

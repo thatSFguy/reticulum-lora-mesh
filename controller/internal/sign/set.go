@@ -69,6 +69,16 @@ func SetLowBattValue(cutoffMV, resumeMV int) ([SetValBytes]byte, error) {
 	return v, nil
 }
 
+// SetBattCalValue encodes what a meter reads on the battery, in mV: 2500..4500.
+func SetBattCalValue(mv int) ([SetValBytes]byte, error) {
+	var v [SetValBytes]byte
+	if mv < 2500 || mv > 4500 {
+		return v, ErrBadValue
+	}
+	v[0], v[1] = byte(mv), byte(mv>>8)
+	return v, nil
+}
+
 // SetLocValue encodes a location from its text: 6 characters of Crockford base32, an S2 cell
 // of level 13 (https://github.com/thatSFguy/SixCell). The empty string removes the location.
 func SetLocValue(cell string) ([SetValBytes]byte, error) {

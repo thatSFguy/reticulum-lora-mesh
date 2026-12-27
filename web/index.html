@@ -505,6 +505,11 @@
       <label class="hint" style="margin:0">cut <input type="number" id="rem_cut" min="2800" max="4000" step="50" value="3300" style="width:6rem"> mV</label>
       <label class="hint" style="margin:0">resume <input type="number" id="rem_res" min="2950" max="4300" step="50" value="3600" style="width:6rem"> mV</label>
       <button class="act" id="rem_lb_set">Turn on</button><button class="act" id="rem_lb_off">Turn off</button></div>
+    <div class="row"><span class="lab">Battery reading</span>
+      <input type="number" id="rem_batt" step="0.01" placeholder="measured V, e.g. 3.95" style="width:14rem">
+      <button class="act" id="rem_batt_cal">Calibrate</button></div>
+    <p class="hint">Measure the battery with a meter while the node runs from it, with USB unplugged:
+      USB changes what some boards read. Needs firmware newer than 0.22.0-3.</p>
     <div class="row"><span class="lab">Location</span>
       <input type="text" id="rem_loc" placeholder="latitude, longitude" style="width:18rem">
       <button class="act" id="rem_loc_pick" type="button">Pick on map</button>

@@ -179,7 +179,7 @@ fn node_approve(app: tauri::AppHandle, state: State<'_, AppState>, id: String, a
 }
 
 /// Send one signed command to one node. `what`: name, power, confirm, beacon, sleep, lowbatt,
-/// loc, ble, reboot. `value` as the form gives it.
+/// battcal, loc, ble, reboot. `value` as the form gives it.
 #[tauri::command]
 fn node_command(app: tauri::AppHandle, state: State<'_, AppState>, id: String, what: String, value: serde_json::Value) -> Result<(), String> {
     let gw = state.gw.lock().unwrap();
@@ -204,6 +204,7 @@ fn node_command(app: tauri::AppHandle, state: State<'_, AppState>, id: String, w
             let shown = if cut == 0 { "off".into() } else if res == 0 { format!("{cut} mV") } else { format!("{cut} mV, resume {res} mV") };
             ("Low-battery cut-off", shown, Build::Set(sign::SET_LOWBATT, sign::lowbatt_value(cut, res)?))
         }
+        "battcal" => { let mv = n(&value).and_then(|v| u32::try_from(v).ok()).ok_or("The battery voltage, from a meter")?; ("Battery calibration", format!("{:.2} V", mv as f64 / 1000.0), Build::Set(sign::SET_BATTCAL, sign::battcal_value(mv)?)) }
         "loc" => { let c = s(&value); ("Location", if c.is_empty() { "none".into() } else { c.to_ascii_uppercase() }, Build::Set(sign::SET_LOC, sign::loc_value(&c)?)) }
         "ble" => { let on = value.as_bool().unwrap_or(false); ("Bluetooth", if on { "on (restarts)" } else { "off (restarts)" }.into(), Build::Ble(on)) }
         "reboot" => ("Restart", "now".into(), Build::Set(sign::SET_REBOOT, [0; 32])),

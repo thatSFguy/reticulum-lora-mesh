@@ -274,7 +274,7 @@ func TestSetRoundTripAndTamper(t *testing.T) {
 	if _, err := BuildSet(NodeID{}, SetName, val, 1, priv); err != ErrBadTarget {
 		t.Fatalf("zero target: %v", err)
 	}
-	for _, k := range []uint8{0, 11, 255} {
+	for _, k := range []uint8{0, 12, 255} {
 		if _, err := BuildSet(idTarget, k, val, 1, priv); err != ErrBadKey {
 			t.Fatalf("key %d: %v", k, err)
 		}
@@ -320,6 +320,14 @@ func TestSetValueHelpers(t *testing.T) {
 	}
 	if v, err := SetLowBattValue(3300, 0); err != nil || v[2] != 0 || v[3] != 0 {
 		t.Fatalf("lowbatt auto-resume: %v", err)
+	}
+	if v, err := SetBattCalValue(3650); err != nil || v[0] != 0x42 || v[1] != 0x0E {
+		t.Fatalf("battcal: %v %v", err, v[:2])
+	}
+	for _, mv := range []int{0, 2499, 4501} {
+		if _, err := SetBattCalValue(mv); err == nil {
+			t.Fatalf("battcal %d accepted", mv)
+		}
 	}
 	if v, err := SetLowBattValue(0, 0); err != nil || v != ([32]byte{}) {
 		t.Fatal("lowbatt disable")

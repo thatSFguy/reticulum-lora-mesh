@@ -476,6 +476,9 @@ static void batt_cfg_save() {
     store_save(BATT_PATH, &want, sizeof(want));
 }
 
+// Scale the reading so that it shows what a meter does, from the console or a signed command.
+static bool batt_calibrate(uint32_t mv);
+
 static void kiss_cfg_load() {
     InternalFS.begin();   // idempotent (boot-order safe)
     KissStore rec;
@@ -520,6 +523,14 @@ static void node_cfg_save() {
 static void batt_refresh() {            // cheap cached read for heartbeat/info
     const float mv = batt_scale > 0.0f ? batt_raw() * batt_scale : 0.0f;
     batt_last_mv = mv >= BATT_NONE_MV ? (uint16_t)mv : 0;
+}
+static bool batt_calibrate(uint32_t mv) {
+    const uint16_t raw = batt_raw();
+    if (mv < 1000 || mv > 6000 || raw < 100) return false;   // nothing on the pin (or no pin) to scale
+    batt_scale = (float)mv / (float)raw;
+    batt_cfg_save();
+    batt_refresh();
+    return true;
 }
 
 // --- power settings for unattended (solar) nodes ---------------------------------
@@ -1938,6 +1949,9 @@ static void ctrl_apply_verified(const mesh::CtrlMsg& m, node_id_t reply_to) {
         case mesh::CTRL_SET_LOWBATT:
             ok = pwr_set_lowbatt(u0, u1);
             if (ok) pwr_cfg_save();
+            break;
+        case mesh::CTRL_SET_BATTCAL:
+            ok = batt_calibrate(u0);
             break;
         case mesh::CTRL_SET_CTRLKEY: {
             // Signed by the key it replaces. All-zero is refused: it would lock the node
@@ -3618,13 +3632,10 @@ static void handle_command(char* line) {
         if (a && !strcmp(a, "cal")) {
             char* v = strtok(nullptr, " ");
             uint32_t mv = v ? strtoul(v, nullptr, 10) : 0;
-            if (mv < 1000 || mv > 6000 || raw == 0) {
+            if (!batt_calibrate(mv)) {
                 Serial.println("usage: batt cal <measured_mV>  (1000..6000, from a real meter)");
                 return;
             }
-            batt_scale = (float)mv / (float)raw;
-            batt_cfg_save();
-            batt_refresh();
         }
         char l[88];
         if (batt_scale > 0.0f) {

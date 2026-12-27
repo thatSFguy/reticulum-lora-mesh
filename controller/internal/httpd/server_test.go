@@ -304,6 +304,7 @@ func TestSetAPI(t *testing.T) {
 		t.Fatalf("resume bytes: %v", c.Val[:4])
 	}
 
+	ok(pre+`"setting":"battcal","mv":3650}`, sign.SetBattCal, 0x42, 0x0E)
 	ok(pre+`"setting":"location","cell":"G22RD5"}`, sign.SetLoc, 0x80, 0x85)
 	ok(pre+`"setting":"location","cell":""}`, sign.SetLoc, 0, 0)
 
@@ -313,6 +314,7 @@ func TestSetAPI(t *testing.T) {
 		`"setting":"beacon","seconds":3}`,
 		`"setting":"name","name":"this name is far too long"}`,
 		`"setting":"lowbatt","cut_mv":2000}`,
+		`"setting":"battcal","mv":365}`,
 		`"setting":"location","cell":"37.8,-122.4"}`,
 		`"setting":"bogus"}`,
 		`"setting":"ctrlkey","new_key":"` + strings.Repeat("11", 32) + `"}`,                      // no confirmation

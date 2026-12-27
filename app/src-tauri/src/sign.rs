@@ -20,6 +20,8 @@ pub const SET_BEACON: u8 = 3;
 pub const SET_SLEEP: u8 = 5;
 pub const SET_LOWBATT: u8 = 6;
 pub const SET_LOC: u8 = 10;
+/// From firmware 0.22.0-4; an older node does not confirm it
+pub const SET_BATTCAL: u8 = 11;
 /// Firmware update: the manifest (size | blake2b-224) and the install (the hash), `lib/mesh/control.h`
 pub const SET_FW: u8 = 8;
 pub const SET_FWGO: u8 = 9;
@@ -129,6 +131,16 @@ pub fn lowbatt_value(cutoff: u32, resume: u32) -> Result<[u8; 32], String> {
     Ok(v)
 }
 
+/// What a meter reads on the battery, mV. The node scales its own reading to it.
+pub fn battcal_value(mv: u32) -> Result<[u8; 32], String> {
+    if !(2500..=4500).contains(&mv) {
+        return Err("The battery voltage is 2.5 to 4.5 V".into());
+    }
+    let mut v = [0u8; 32];
+    v[..2].copy_from_slice(&(mv as u16).to_le_bytes());
+    Ok(v)
+}
+
 /// A 6-character map cell (S2 level 13, `lib/mesh/cell.h`), or "" for none
 pub fn loc_value(cell: &str) -> Result<[u8; 32], String> {
     const DIGITS: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -214,6 +226,8 @@ mod tests {
         assert!(beacon_value(4).is_err());
         assert_eq!(&lowbatt_value(3300, 3450).unwrap()[..4], &[0xE4, 0x0C, 0x7A, 0x0D]);
         assert!(lowbatt_value(3300, 3400).is_err());
+        assert_eq!(&battcal_value(3650).unwrap()[..3], &[0x42, 0x0E, 0]);
+        assert!(battcal_value(2499).is_err() && battcal_value(4501).is_err());
         assert!(name_value("012345678901234567890").is_err());
         assert!(parse_id("00000000000000000000000000000000").is_err());
     }

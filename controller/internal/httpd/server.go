@@ -276,14 +276,15 @@ type cmdReq struct {
 	Preamble int    `json:"preamble"`
 	Line     string `json:"line"`  // raw console line
 	Force    bool   `json:"force"` // gwretune: proceed even though some nodes haven't ACKed
-	// set: which setting (reboot|name|beacon|sleep|lowbatt|location|ctrlkey) and its argument
-	// (name -> Name, beacon -> Seconds, sleep -> On, lowbatt -> CutMV/ResumeMV,
+	// set: which setting (reboot|name|beacon|sleep|lowbatt|battcal|location|ctrlkey) and its argument
+	// (name -> Name, beacon -> Seconds, sleep -> On, lowbatt -> CutMV/ResumeMV, battcal -> MV,
 	// location -> Cell, ctrlkey -> NewKey + ConfirmRekey).
 	Setting      string `json:"setting"`
 	Name         string `json:"name"`
 	Seconds      int    `json:"seconds"`
 	CutMV        int    `json:"cut_mv"`
 	ResumeMV     int    `json:"resume_mv"`
+	MV           int    `json:"mv"`
 	Cell         string `json:"cell"`          // location: 6-character map cell, "" removes it
 	NewKey       string `json:"new_key"`       // ctrlkey: 64-hex Ed25519 public key
 	ConfirmRekey bool   `json:"confirm_rekey"` // ctrlkey: must be true, or the request is refused

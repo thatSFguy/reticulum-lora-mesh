@@ -531,6 +531,8 @@ function settingsHtml(v) {
       <span class="hint">Now: ${esc(bcNow)}. Empty or 0 = automatic; otherwise 5 to 600 s.</span>
       <span class="lab">Low-battery cut-off</span><span class="ins"><input type="number" id="s-cut" min="2800" max="4000" step="50" value="${lbOn ? lb[0] : 3300}" style="width:5.5em">mV · resume<input type="number" id="s-res" min="2950" max="4300" step="50" value="${lbOn ? lb[1] : 3600}" style="width:5.5em">mV<button data-send="lowbatt" data-val="0">Turn off</button></span><button data-send="lowbatt" data-val="1">Turn on</button>
       <span class="hint">Now: ${esc(lbNow)}. Below the cut-off the node stops sending until the battery reaches the resume level (cut-off + 300 mV unless you change it).</span>
+      <span class="lab">Battery reading</span><span class="ins"><input type="text" id="s-batt" inputmode="decimal" placeholder="meter, e.g. 3.95" style="width:9em"> V</span><button data-send="battcal">Calibrate</button>
+      <span class="hint">If the battery figure above is off: measure the battery with a meter while the node runs from it, with USB unplugged, and enter what the meter shows. Needs firmware newer than 0.22.0-3; older nodes do not confirm it.</span>
       <span class="lab">Sleep</span><span class="ins"><select id="s-sleep"><option value="0">off</option><option value="1"${st.sleep ? ' selected' : ''}>on: the processor sleeps between radio events</option></select></span><button data-send="sleep">Set</button>
       <span class="hint">Now: ${esc(slNow)}.</span>
       <span class="lab">Location</span><span class="ins"><input type="text" id="s-loc" placeholder="none" value="${esc(locDraft[v.id] ?? s.cell ?? '')}" style="width:11em"><button id="locpick" title="Click a spot on the map to fill this in">Pick on map</button>${placed[v.id] ? '<button class="link" id="locfrommap" title="The 1 km cell around where you placed it on the map">from its map place</button>' : ''}</span><button data-send="loc">Set</button>
@@ -579,6 +581,13 @@ function bindSettings(v) {
           if (!(c >= 2800 && c <= 4000)) throw 'Cut-off: 2800 to 4000 mV';
           if (r && r < c + 150) throw 'Resume: at least the cut-off + 150 mV';
           return { cutoff: c, resume: r };
+        },
+        battcal: () => {
+          let b = +$('#s-batt').value.trim().replace(',', '.');
+          if (b > 0 && b < 10) b *= 1000;                    // volts, or mV
+          b = Math.round(b);
+          if (!(b >= 2500 && b <= 4500)) throw 'Battery: what the meter shows, 2.5 to 4.5 V';
+          return b;
         },
         sleep: () => $('#s-sleep').value === '1',
         loc: () => { const t = locText($('#s-loc').value); if (t == null) throw 'Location: not a map cell or a latitude, longitude'; delete locDraft[v.id]; return t; },

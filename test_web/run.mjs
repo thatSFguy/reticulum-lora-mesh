@@ -176,6 +176,8 @@ const tests = {
     await until(`document.querySelector('.rem_who').textContent.startsWith('Hill Top')`);
     await ev(`rem_cut.value = 3300; rem_res.value = 3600; rem_lb_set.click()`); await logHas('low-battery cut-off');
     assert.equal(last().key, 6); assert.deepEqual([last().val.readUInt16LE(0), last().val.readUInt16LE(2)], [3300, 3600]);
+    await ev(`rem_batt.value = 365; rem_batt_cal.click()`); await logHas('2.5 to 4.5 V');
+    await ev(`rem_batt.value = 3.65; rem_batt_cal.click()`); await logHas('battery calibration'); assert.deepEqual([last().key, last().val.readUInt16LE(0)], [11, 3650]);
     await ev(`rem_beacon.value = 60; rem_beacon_set.click()`); await logHas('beacon interval'); assert.deepEqual([last().key, last().val.readUInt16LE(0)], [3, 60]);
     await click('rem_sleep_on'); await logHas('applied: sleep'); assert.deepEqual([last().key, last().val[0]], [5, 1]);
     await ev(`rem_pwr.value = -9; rem_pwr_set.click()`); await logHas('power -9 dBm');        // provisional, then confirmed by the page

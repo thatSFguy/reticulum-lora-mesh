@@ -383,7 +383,7 @@ A repeater has no host and is meant to be left alone on a mast.
   been measured yet. See [`docs/idle-power.md`](docs/idle-power.md).
 - **Low-battery cut-off** (`lowbatt <cut mV> [<resume mV>]`). Below the cut level the
   node turns its radio and Bluetooth off and only checks the battery once a minute. At
-  the resume level it restarts. A generic Pro Micro needs `batt cal` first, and the
+  the resume level it restarts. A generic Pro Micro needs its battery reading calibrated first (in the desktop app, the web app or with `batt cal`), and the
   cut-off stays inactive without it; the other boards know their battery circuit.
 - **Watchdog.** A hardware watchdog restarts a node whose main loop hangs for 60 s.
 - **Remote settings.** With a controller key on the node, signed `SET` commands change
