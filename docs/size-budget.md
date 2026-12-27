@@ -25,7 +25,7 @@ numbers here (+10%) to arm the check for that board.
 | `heltec-t114-nrf52840` | 369664 | 93184 | 335616 | 84428 | v0.18.0+ (2026-12-21) |
 | `rak-3401-nrf52840` | 370688 | 93184 | 336524 | 84428 | v0.18.0+ (2026-12-21) |
 | `seeed-t1000e-nrf52840` | TBD | TBD | — | — | — |
-| `heltec-v4-esp32s3` | 720896 | 104448 | 428945 | 68000 | v0.15.0 |
+| `heltec-v4-esp32s3` | 753664 | 104448 | 428945 | 68000 | v0.15.0 |
 | `heltec-v3-esp32s3` | 811008 | 111616 | 736425 | 101260 | v0.18.0+ (2026-12-21) |
 | `seeed-xiaowio-esp32s3` | 720896 | 104448 | 432617 | 68268 | v0.15.0 |
 | `lilygo-tlorav21-esp32` | 912384 | 115712 | 829169 | 105008 | v0.18.0-73 |
@@ -59,6 +59,9 @@ Baselines were captured from the `main` CI build of v0.15.0
 
 ### Notes / history
 
+- 2026-12: `heltec-v4-esp32s3` flash budget raised by 32 KiB at the operator's request (720896 -> 753664),
+  baseline unchanged. The battery reading without calibration and the noise measurement with its
+  receiver reset add about 11 kB and put it 4.6 kB over (725497). The board uses 11% of chip flash.
 - 2026-12: `lilygo-tdeck-esp32s3` is now the build with the messenger (screen, keyboard, LXMF; no
   Bluetooth) instead of the bare node, which stays as `lilygo-tdeck-nodeonly`, for development.
   Budgets are the new baseline + 10%.
