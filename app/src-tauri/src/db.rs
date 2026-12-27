@@ -30,7 +30,9 @@ pub fn open(path: &Path) -> Result<Connection, String> {
            counter INTEGER NOT NULL, result TEXT, result_ts INTEGER);
          -- where the operator put a node on the map: kept in the app only, never sent
          CREATE TABLE IF NOT EXISTS placed (
-           id TEXT PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL, ts INTEGER NOT NULL);",
+           id TEXT PRIMARY KEY, lat REAL NOT NULL, lon REAL NOT NULL, ts INTEGER NOT NULL);
+         -- nodes the operator took off the list, and when; their history is kept
+         CREATE TABLE IF NOT EXISTS removed (id TEXT PRIMARY KEY, ts INTEGER NOT NULL);",
     )
     .map_err(|e| e.to_string())?;
     Ok(c)
@@ -102,6 +104,24 @@ pub fn place(c: &Connection, id: &str, pos: Option<(f64, f64)>, ts: u64) -> Resu
             params![id, lat, lon, ts as i64],
         ),
         None => c.execute("DELETE FROM placed WHERE id = ?1", params![id]),
+    }
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// The nodes taken off the list, and when
+pub fn removed(c: &Connection) -> Result<std::collections::BTreeMap<String, u64>, String> {
+    let mut q = c.prepare("SELECT id, ts FROM removed").map_err(|e| e.to_string())?;
+    let rows = q.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64))).map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+/// Take a node off the list, or (`remove` false) put it back
+pub fn set_removed(c: &Connection, id: &str, remove: bool, ts: u64) -> Result<(), String> {
+    if remove {
+        c.execute("INSERT OR REPLACE INTO removed (id,ts) VALUES (?1,?2)", params![id, ts as i64])
+    } else {
+        c.execute("DELETE FROM removed WHERE id = ?1", params![id])
     }
     .map(|_| ())
     .map_err(|e| e.to_string())

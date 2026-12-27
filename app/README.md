@@ -28,6 +28,8 @@ macOS and Linux, built with [Tauri 2](https://tauri.app). It will replace the co
   continued), then the signed install; the node checks the whole image against the hash and
   runs it on trial. About 35 minutes, during which the gateway asks no status questions. A
   node read directly over USB or Bluetooth is shown in a pop-up.
+- **Remove a node** that is gone from the list (its details, at the bottom). Only in this app; its
+  history is kept, and "show again" below the list brings it back.
 - `--gateway <port>` on the command line starts with that USB node as the gateway.
 
 The app works with the firmware as it is and does not change it.

@@ -373,12 +373,16 @@ fn gateway_stop(state: State<'_, AppState>) {
 fn gateway_state(state: State<'_, AppState>) -> gateway::Snapshot {
     match state.gw.lock().unwrap().as_ref() {
         Some(g) => g.snapshot(),
-        None => gateway::Snapshot {
-            nodes: gateway::from_history(&state.db.lock().unwrap()),
-            now: gateway::now(),
-            key_pub: state.key_pub.lock().unwrap().clone(),
-            ..Default::default()
-        },
+        None => {
+            let db = state.db.lock().unwrap();
+            gateway::Snapshot {
+                nodes: gateway::from_history(&db),
+                removed: db::removed(&db).unwrap_or_default(),
+                now: gateway::now(),
+                key_pub: state.key_pub.lock().unwrap().clone(),
+                ..Default::default()
+            }
+        }
     }
 }
 
@@ -388,6 +392,31 @@ fn gateway_ask(state: State<'_, AppState>, id: String) {
     if let Some(g) = state.gw.lock().unwrap().as_ref() {
         g.ask_now(&id);
     }
+}
+
+/// Take a node off the list, or (`remove` false) show it again. Its history and its approval stay.
+#[tauri::command]
+fn node_remove(app: tauri::AppHandle, state: State<'_, AppState>, id: String, remove: bool) -> Result<(), String> {
+    sign::parse_id(&id)?;
+    let gw = state.gw.lock().unwrap();
+    if remove {
+        if let Some(g) = gw.as_ref() {
+            g.remove_node(&id)?;
+        }
+        db::set_removed(&state.db.lock().unwrap(), &id, true, gateway::now())?;
+    } else {
+        let known = {
+            let db = state.db.lock().unwrap();
+            db::set_removed(&db, &id, false, gateway::now())?;
+            gateway::from_history(&db).remove(&id)
+        };
+        if let Some(g) = gw.as_ref() {
+            g.restore_node(&id, known);
+        }
+    }
+    drop(gw);
+    emit_state(&app, &state);
+    Ok(())
 }
 
 // ---- Map ----
@@ -490,6 +519,7 @@ pub fn run() {
             key_forget,
             node_approve,
             node_command,
+            node_remove,
             fw_version,
             fw_start,
             fw_stop,

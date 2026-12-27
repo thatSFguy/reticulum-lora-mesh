@@ -384,13 +384,29 @@ function aclTag(v) {
   return '<span class="tag muted">identity not verified</span>';
 }
 
+// Nodes taken off the list, each with a way back
+function removedLine() {
+  const ids = Object.keys(gw && gw.removed || {});
+  return ids.length ? `<p class="note" id="removed" style="padding:0 10px">Removed: ${ids.map((id) => `${label(id)} <button class="link" data-back="${esc(id)}">show again</button>`).join(' · ')}</p>` : '';
+}
+function bindRemoved(el) { el.querySelectorAll('button[data-back]').forEach((b) => b.onclick = () => removeNode(b.dataset.back, false)); }
+async function removeNode(id, remove) {
+  try { await invoke('node_remove', { id, remove }); gw = await invoke('gateway_state'); }
+  catch (e) { const m = $('#rmmsg'); if (m) { m.textContent = String(e); m.classList.add('err'); } return; }
+  if (remove && selected === id) selected = null;
+  setKey = null; render();
+}
+const removeHtml = (v) => gw.running && v.is_gateway ? '' : `<h2>Remove</h2>
+  <p><button id="rmnode" class="danger">Remove this node from the list</button></p>
+  <p class="note" id="rmmsg">Only in this app: the node itself is not changed. The app stops asking it for its status and stops keeping a power you set here. You can show it again below the list.</p>`;
+
 function renderNetTable() {
   const el = $('#leftbd');
   const nodes = Object.values(gw && gw.nodes || {});
   $('#lefthd').textContent = `Network${nodes.length ? ` · ${nodes.length} nodes` : ''}`;
   showMap(netMode === 'map');
   if (netMode === 'map') { drawMap(); return; }
-  if (!nodes.length) { el.innerHTML = '<div class="empty">No nodes yet.</div>'; return; }
+  if (!nodes.length) { el.innerHTML = '<div class="empty">No nodes yet.</div>' + removedLine(); bindRemoved(el); return; }
   for (const v of nodes) if (v.status) learnName(v.id, v.status.name);
   const gwNode = gw.gateway && gw.nodes[gw.gateway];
   const gwFw = gwNode && gwNode.status && gwNode.status.fw;
@@ -409,8 +425,8 @@ function renderNetTable() {
         <td class="n">${s.power_dbm != null ? s.power_dbm + ' dBm' : '—'}${v.power_kept != null ? '<div class="sub">set here</div>' : ''}</td>
         <td class="n">${heardCell(v)}</td></tr>`;
     }).join('')}</tbody></table>
-    <p class="note" style="padding:0 10px">"Differs": firmware other than the gateway's. "Restarted": up for less than an hour.</p>`;
-  el.scrollTop = top;
+    <p class="note" style="padding:0 10px">"Differs": firmware other than the gateway's. "Restarted": up for less than an hour.</p>${removedLine()}`;
+  el.scrollTop = top; bindRemoved(el);
   el.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => { selected = tr.dataset.id; setKey = null; render(); });
 }
 
@@ -467,11 +483,16 @@ function renderDetail() {
       <p class="note">"Signal": how this node hears the neighbour; "there": how the neighbour hears it. "Hears it" and "there" come from the neighbour's own report. "One way": one side does not hear the other.</p>`
       : '<p class="muted">None reported yet.</p>'}`;
   // redrawn when the node reports other settings (a fresh reply after a Set), not while typing
-  const key = [v.id, v.acl, !!(gw && gw.key_pub), gw && gw.running,
+  const key = [v.id, v.is_gateway, v.acl, !!(gw && gw.key_pub), gw && gw.running,
     JSON.stringify(v.status && v.status.settings || null), v.status && v.status.name].join('|');
   if (key !== setKey || !$('#settings')) {
-    el.innerHTML = `<div id="dinfo">${info}</div><div id="settings">${settingsHtml(v)}</div>`;
+    el.innerHTML = `<div id="dinfo">${info}</div><div id="settings">${settingsHtml(v)}</div>${removeHtml(v)}`;
     setKey = key; bindSettings(v);
+    const rm = $('#rmnode'); if (rm) rm.onclick = () => {
+      if (rm.dataset.armed) { removeNode(v.id, true); return; }
+      const t = rm.textContent; rm.dataset.armed = '1'; rm.textContent = 'Click again to remove it';
+      setTimeout(() => { delete rm.dataset.armed; rm.textContent = t; }, 4000);
+    };
   } else {
     $('#dinfo').innerHTML = info;
     document.querySelectorAll('#settings button[data-send]').forEach((b) => b.disabled = !!v.pending);

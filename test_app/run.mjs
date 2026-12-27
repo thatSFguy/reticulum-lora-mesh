@@ -96,6 +96,7 @@ const STATES = {
   'approved by id': () => fresh({ snap: withNode(FAR, { acl: 'allowed_id' }) }).then(() => pickNode(FAR)),
   'unverified node': () => fresh().then(() => pickNode(FAR)),
   'unapproved node': () => fresh().then(() => pickNode(NEW)),
+  'a node removed': () => fresh({ snap: F.mesh({ removed: { ['D4'.repeat(16)]: 1 } }) }),
   'power on trial': () => fresh({ snap: withNode(NEAR, { last: F.outcome({ what: 'Transmit power', result: 'provisional', dbm: 5, confirm_until: Math.floor(Date.now() / 1000) + 50 }) }) }).then(() => pickNode(NEAR)),
   'map': () => fresh({ placed: { [NEAR]: { lat: 37.8, lon: -122.4, ts: 1 } } }).then(() => press('Map')).then(() => ev(`selected = '${NEAR}'; setKey = null; render()`)),
   'placing a node': () => fresh().then(() => press('Map')).then(() => press('Place', '#tray')),
@@ -205,6 +206,18 @@ const tests = {
     assert.deepEqual(await calls('node_approve'), [{ id: NEW, allow: true }, { id: FAR, allow: true }]);
     await emit(withNode(FAR, { acl: 'allowed_id' })); assert.match(await text('#leftbd'), /approved by id/); await press('Stop approving this node'); assert.equal((await calls('node_approve'))[2].allow, false);
   },
+  async 'a node can be removed, in two clicks, and shown again'() {
+    for (const snap of [F.mesh(), { ...F.mesh({ key_pub: null }), running: false, gateway: null }]) {
+      await fresh({ snap }); await pickNode(OLD); await click('#rmnode'); assert.deepEqual(await calls('node_remove'), []); assert.match(await text('#rmnode'), /Click again/);
+      await emit(snap); assert.match(await text('#rmnode'), /Click again/, 'a fresh report must not undo the first click');
+      await click('#rmnode'); assert.deepEqual(await calls('node_remove'), [{ id: OLD, remove: true }]);
+      assert.doesNotMatch(await text('#leftbd table'), /Barn/); assert.match(await text('#removed'), /Removed: Barn/); assert.ok(!await seen('#rmnode'));
+      await press('show again'); assert.match(await text('#leftbd table'), /Barn/); assert.ok(!await seen('#removed'));
+    }
+    await fresh(); await pickNode(GW); assert.ok(!await seen('#rmnode'), 'the gateway in use cannot be removed');
+    await fresh({ fail: { node_remove: 'A firmware update to this node is running' } }); await pickNode(NEAR); await click('#rmnode'); await click('#rmnode'); assert.match(await text('#rmmsg'), /update to this node/); assert.match(await text('#leftbd table'), /Ridge/);
+  },
+  async 'the window opens inside the screen'() { assert.ok(WIN.preventOverflow && WIN.center); },
   async 'without a key nothing can be sent'() {
     const snap = F.mesh({ key_pub: null }); for (const v of Object.values(snap.nodes)) v.acl = '';
     await fresh({ snap }); await pickNode(NEAR); assert.match(await text('#settings'), /load the controller key/); await click('#tab-fw'); await pickNode(NEAR); assert.ok(!await enabled('#fwsend')); assert.match(await text('#fwprog'), /Load the controller key/);

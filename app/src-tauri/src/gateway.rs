@@ -122,6 +122,8 @@ pub struct Snapshot {
     pub gateway: Option<String>,
     pub error: Option<String>,
     pub nodes: BTreeMap<String, NodeView>,
+    /// Nodes the operator took off the list, and when: not shown and not asked
+    pub removed: BTreeMap<String, u64>,
     /// The node a status question is out to
     pub asking: Option<String>,
     pub now: u64,
@@ -187,6 +189,30 @@ impl Gateway {
         }
         Ok(())
     }
+    /// Take a node off the list: it is no longer shown, asked or kept at its power
+    pub fn remove_node(&self, id: &str) -> Result<(), String> {
+        // before `state`: the loop takes the two locks in this order
+        if self.fw.lock().unwrap().as_ref().is_some_and(|t| t.busy() && t.view.target == id) {
+            return Err("A firmware update to this node is running".into());
+        }
+        let mut st = self.state.lock().unwrap();
+        if st.gateway.as_deref() == Some(id) {
+            return Err("This node is the gateway: stop the gateway first".into());
+        }
+        if st.nodes.get(id).is_some_and(|v| v.pending.is_some()) {
+            return Err("Wait for the node to answer the last command".into());
+        }
+        st.nodes.remove(id);
+        st.removed.insert(id.to_string(), now());
+        Ok(())
+    }
+    /// Show a removed node again, as the history last knew it
+    pub fn restore_node(&self, id: &str, known: Option<NodeView>) {
+        let mut st = self.state.lock().unwrap();
+        if st.removed.remove(id).is_some() {
+            st.nodes.insert(id.to_string(), known.unwrap_or_else(|| NodeView { id: id.to_string(), ..Default::default() }));
+        }
+    }
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
     }
@@ -251,7 +277,11 @@ fn decorate(mut s: Snapshot, acl: &Acl, key_pub: &Arc<Mutex<Option<String>>>) ->
 /// What the app last knew, from the history: shown until fresh answers arrive.
 pub fn from_history(conn: &rusqlite::Connection) -> BTreeMap<String, NodeView> {
     let mut m = BTreeMap::new();
+    let removed = db::removed(conn).unwrap_or_default();
     for (ts, _via, s) in db::latest(conn).unwrap_or_default() {
+        if removed.contains_key(&s.id) {
+            continue;
+        }
         m.insert(s.id.clone(), NodeView { id: s.id.clone(), status_ts: Some(ts), noise: db::last_noise(conn, &s.id), status: Some(s), ..Default::default() });
     }
     m
@@ -289,7 +319,8 @@ pub fn start(
     on_change: impl Fn(Snapshot) + Send + 'static,
 ) -> Gateway {
     let stop = Arc::new(AtomicBool::new(false));
-    let state = Arc::new(Mutex::new(Snapshot { running: true, via: Some(conn.label()), nodes: known, ..Default::default() }));
+    let removed = db::removed(&db.lock().unwrap()).unwrap_or_default();
+    let state = Arc::new(Mutex::new(Snapshot { running: true, via: Some(conn.label()), nodes: known, removed, ..Default::default() }));
     let (out_tx, out_rx) = channel();
     let fw: Fw = Arc::new(Mutex::new(None));
     let g = Gateway { stop: stop.clone(), state: state.clone(), out: out_tx, acl: acl.clone(), key_pub: key_pub.clone(), fw: fw.clone() };
@@ -424,9 +455,13 @@ fn run(
                 let _ = db::add_status(&db.lock().unwrap(), ts, "local", &s);
                 let mut st = state.lock().unwrap();
                 st.gateway = Some(n.id.clone());
+                // the gateway itself is always shown
+                if st.removed.remove(&n.id).is_some() {
+                    let _ = db::set_removed(&db.lock().unwrap(), &n.id, false, ts);
+                }
                 st.error = None;
                 for r in &n.routes_to {
-                    if r.dst != n.id {
+                    if r.dst != n.id && !st.removed.contains_key(&r.dst) {
                         let v = st.nodes.entry(r.dst.clone()).or_insert_with(|| NodeView { id: r.dst.clone(), ..Default::default() });
                         v.hops = Some(r.hops);
                     }
@@ -562,6 +597,7 @@ fn run(
                 let pick = {
                     let st = state.lock().unwrap();
                     let gw = st.gateway.clone().unwrap_or_default();
+                    urgent.retain(|id| !st.removed.contains_key(id));
                     let due = |id: &String| asked_at.get(id).map_or(true, |t| t.elapsed() > EVERY);
                     let urgent_pick = urgent.iter().find(|id| **id != gw).cloned();
                     urgent_pick.or_else(|| {
@@ -659,6 +695,9 @@ fn apply(
                 *asking = None;
                 st.asking = None;
             }
+            if st.removed.contains_key(&s.id) {
+                return true;
+            }
             let v = st.nodes.entry(s.id.clone()).or_insert_with(|| NodeView { id: s.id.clone(), ..Default::default() });
             v.answered += 1;
             v.missed_in_row = 0;
@@ -669,12 +708,18 @@ fn apply(
         }
         Event::Batt(b) => {
             let _ = db::add_batt(&db.lock().unwrap(), ts, &b);
+            if st.removed.contains_key(&b.id) {
+                return false;
+            }
             let v = st.nodes.entry(b.id.clone()).or_insert_with(|| NodeView { id: b.id.clone(), ..Default::default() });
             v.batt = Some(b);
             v.batt_ts = Some(ts);
             true
         }
         Event::Ann(a) => {
+            if st.removed.contains_key(&a.id) {
+                return false;
+            }
             let v = st.nodes.entry(a.id.clone()).or_insert_with(|| NodeView { id: a.id.clone(), ..Default::default() });
             let changed = v.verified != a.ok || (a.pub_hex.is_some() && v.pub_hex != a.pub_hex);
             v.verified = a.ok;
@@ -768,6 +813,33 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("timed out: {what}: {:?}", g.snapshot().fw)
+    }
+
+    /// A removed node stays away though the gateway still routes to it, and comes back when asked for
+    #[test]
+    fn a_removed_node_stays_removed() {
+        let c = db::open(std::path::Path::new(":memory:")).unwrap();
+        for id in [NODE, GW] {
+            db::add_status(&c, 100, "air", &RemoteStatus { id: id.into(), ..Default::default() }).unwrap();
+        }
+        assert_eq!(from_history(&c).len(), 2);
+        db::set_removed(&c, NODE, true, 200).unwrap();
+        assert!(!from_history(&c).contains_key(NODE));
+        let known = from_history(&c);
+        let db = Arc::new(Mutex::new(c));
+        let g = start(Box::new(Fake { out: vec![], sent: Default::default() }), db.clone(), known, Arc::new(|_| String::new()), Default::default(), Arc::new(|_, _| None), |_| {});
+        assert!(g.snapshot().removed.contains_key(NODE), "remembered from the last time");
+        let ev = |e| apply(e, &db, &g.state, &mut None, &mut Vec::new());
+        ev(Event::Batt(BattReport { id: NODE.into(), mv: Some(3900), pct: Some(70), age_s: 1 }));
+        ev(Event::Status(RemoteStatus { id: NODE.into(), ..Default::default() }));
+        assert!(!g.snapshot().nodes.contains_key(NODE));
+        db::set_removed(&db.lock().unwrap(), NODE, false, 0).unwrap();
+        let v = from_history(&db.lock().unwrap()).remove(NODE);
+        g.restore_node(NODE, v);
+        assert!(g.snapshot().nodes[NODE].status.is_some());
+        g.remove_node(NODE).unwrap();
+        assert!(!g.snapshot().nodes.contains_key(NODE));
+        g.stop();
     }
 
     /// The loop hands the install watch the answer, the beacons and the end of the gateway

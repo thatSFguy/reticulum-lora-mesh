@@ -22,7 +22,7 @@ const STEPS = ['Install command accepted', 'Restarting and swapping the firmware
 /// An install with the steps before `at` done and `at` under way (or `bad`)
 export const install = (at, o = {}, state = 'now') => like('install.rs', 'View', { sent_ts: now() - 75, steps: STEPS.map((name, i) => step({ name, state: i < at ? 'done' : i > at ? 'todo' : state })),
   title: 'The node is restarting', text: 'Silence is normal now.', mood: 'wait', over: false, trial_until: null, log: [note({ ts: now() - 75, text: 'Install command sent.' })] })(o);
-const snapshot = like('gateway.rs', 'Snapshot', { running: true, via: 'USB COM5', gateway: GW, error: null, nodes: {}, asking: null, now: 0, key_pub: '1fcd07ee' + '0'.repeat(56), fw: null });
+const snapshot = like('gateway.rs', 'Snapshot', { running: true, via: 'USB COM5', gateway: GW, error: null, nodes: {}, removed: {}, asking: null, now: 0, key_pub: '1fcd07ee' + '0'.repeat(56), fw: null });
 export const port = like('serial.rs', 'PortInfo', { name: 'COM7', label: 'USB Serial', usb: '239a:8029', serial: null, family: 'nrf52' });
 export const ble = like('ble.rs', 'BleNode', { address: 'AA:BB:CC:DD:EE:FF', name: 'RLM-Attic', rssi: -60, paired: true });
 export const radio = like('console.rs', 'Radio', { freq_hz: 906625000, bw_hz: 62500, sf: 7, cr: 5, power_dbm: 20, sync: '0x4D', preamble: 16 });
@@ -49,12 +49,13 @@ export const BACKEND = `(() => {
   addEventListener('securitypolicyviolation', e => setTimeout(() => { throw new Error('blocked by the page\\'s security rules: ' + e.violatedDirective + ' ' + e.sample + ' ' + e.blockedURI); }));
   const strict = (o, at) => { if (!o || typeof o !== 'object') return o;
     if (Array.isArray(o)) return o.map((x, i) => strict(x, at + '[]'));
-    const dict = at.endsWith('.nodes') || at === 'placed', c = {}; for (const k in o) c[k] = strict(o[k], at + '.' + (dict ? '*' : k));
+    const dict = at.endsWith('.nodes') || at.endsWith('.removed') || at === 'placed', c = {}; for (const k in o) c[k] = strict(o[k], at + '.' + (dict ? '*' : k));
     return dict ? c : new Proxy(c, { get(t, k) { if (typeof k === 'symbol' || k in t || k === 'toJSON' || k === 'then') return t[k]; throw new Error('the page reads ' + at + '.' + k + ', which the app does not send'); } }); };
   const b = window.fake = { calls: [], snap: null, ports: [], placed: {}, ble: [], read: null, fail: {}, on: {},
     emit(snap) { b.snap = snap; b.on.gateway({ payload: strict(snap, 'snapshot') }); }, plug(p) { b.ports = p; b.on['ports-changed']({ payload: strict(p, 'port') }); } };
   const answer = { gateway_state: () => strict(b.snap, 'snapshot'), list_ports: () => strict(b.ports, 'port'), placed_list: () => strict(b.placed, 'placed'),
     place_node: a => { if (a.lat == null) delete b.placed[a.id]; else b.placed[a.id] = { lat: a.lat, lon: a.lon, ts: 1 }; },
+    node_remove: a => { const s = b.snap; if (a.remove) { (b.gone ||= {})[a.id] = s.nodes[a.id]; delete s.nodes[a.id]; s.removed[a.id] = 1; } else { s.nodes[a.id] = b.gone[a.id]; delete s.removed[a.id]; } },
     ble_scan: () => strict(b.ble, 'ble'), read_node: () => strict(b.read, 'read'), ble_read_node: () => strict(b.read, 'read'), fw_version: () => '0.20.0', key_import: () => '1fcd07ee' + '0'.repeat(56),
     app_info: () => ({ version: '0.1.0', commit: 'abc', data_dir: 'd', tile_dir: 't' }) };
   Object.assign(b, window.__START || {}); localStorage.setItem('streets', '0');
