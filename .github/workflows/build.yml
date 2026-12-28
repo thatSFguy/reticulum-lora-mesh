@@ -142,6 +142,11 @@ jobs:
       - name: The single ESP32 file
         working-directory: scripts
         run: python -m unittest test_full_image -v
+      - name: Firmware sender against a simulated gateway node (one node, several at once)
+        working-directory: scripts
+        run: |
+          pip install -q pyserial cryptography
+          python -m unittest test_fw_send -v
 
   # The web page in a real browser against a simulated mesh (test_web/). The page is only
   # published if these pass.

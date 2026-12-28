@@ -420,7 +420,15 @@ or the `rlmctl` dashboard:
 Measured on the bench, one hop at the default radio settings: a 329 kB image in 36
 minutes (154 bytes a second), no chunk sent twice, then swap, trial and confirmation.
 A transfer fills the channel while it runs. Not tried yet: more than one hop, a sleeping
-target. All
+target.
+
+**Several nodes of one board at once** (from this version on, with `scripts/fw_send.py --cast`;
+not in the desktop app or the web page yet): every chosen node gets the signed manifest,
+then each chunk is sent once to all of them, unconfirmed, and each node is repaired
+afterwards as in a single update. The shared pass reaches only nodes that hear the sending
+node directly; the others get the whole image in their repair. A node keeps a shared chunk
+only for an image it holds a signed manifest for, and installs it only if the whole hash
+matches, so the shared pass adds no trust. Not tried on hardware yet. All
 nodes must still run the same version.
 
 ## Desktop app

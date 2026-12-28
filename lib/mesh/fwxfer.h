@@ -6,6 +6,10 @@
 // those again. Nothing here is trusted: what makes an image acceptable is the hash in the
 // signed manifest (control SET key CTRL_SET_FW), checked over the whole image at the end.
 //
+// One image for several nodes: each of them gets the same manifest, and CAST messages carry
+// the chunks to everyone at once, unacknowledged. A node keeps a CAST chunk if it is
+// receiving the image the message names. QUERY and STATUS then repair each node as above.
+//
 // Portable: no flash, no radio. The firmware does the writing and the hashing.
 #pragma once
 #include <stdint.h>
@@ -18,8 +22,10 @@ constexpr uint32_t FWX_MAX_IMAGE  = 393216;               // slot size (loader/l
 constexpr uint16_t FWX_MAX_CHUNKS = FWX_MAX_IMAGE / FWX_CHUNK;   // 2048
 constexpr uint8_t  FWX_HASH_BYTES = 28;                   // blake2b-224 of the image, in the manifest
 constexpr uint8_t  FWX_MAX_RANGES = 24;                   // missing ranges in one STATUS
+constexpr uint8_t  FWX_TAG_BYTES  = 4;                    // start of the image hash, names the image in a CAST
+constexpr uint16_t FWX_CAST_GAP_MS = 300;                 // silence a sender leaves after each CAST, for everybody else
 
-enum FwxOp : uint8_t { FWX_DATA = 1, FWX_QUERY = 2, FWX_STATUS = 3 };
+enum FwxOp : uint8_t { FWX_DATA = 1, FWX_QUERY = 2, FWX_STATUS = 3, FWX_CAST = 4 };
 enum FwxState : uint8_t {
     FWX_IDLE = 0,        // no manifest
     FWX_PREPARING = 1,   // erasing the slot
@@ -50,6 +56,24 @@ inline bool fwx_parse_data(const uint8_t* m, uint16_t len, uint16_t* idx, const 
     *idx = fwx_get16(m + 1); *data = m + 3; *n = (uint16_t)(len - 3);
     return true;
 }
+// CAST: [op][tag 4][idx u16][bytes]: a chunk for every node that is receiving the image whose
+// hash starts with `tag`. The tag only keeps images apart (two boards updated at the same
+// time); what makes an image acceptable is still the whole hash, checked at the end.
+inline uint16_t fwx_build_cast(const uint8_t* tag, uint16_t idx, const uint8_t* data, uint16_t n, uint8_t* out, uint16_t cap) {
+    const uint16_t head = 1 + FWX_TAG_BYTES + 2;
+    if (n == 0 || n > FWX_CHUNK || cap < (uint16_t)(head + n)) return 0;
+    out[0] = FWX_CAST; memcpy(out + 1, tag, FWX_TAG_BYTES); fwx_put16(out + 1 + FWX_TAG_BYTES, idx); memcpy(out + head, data, n);
+    return (uint16_t)(head + n);
+}
+inline bool fwx_parse_cast(const uint8_t* m, uint16_t len, const uint8_t** tag, uint16_t* idx, const uint8_t** data, uint16_t* n) {
+    const uint16_t head = 1 + FWX_TAG_BYTES + 2;
+    if (len <= head || m[0] != FWX_CAST || len - head > FWX_CHUNK) return false;
+    *tag = m + 1; *idx = fwx_get16(m + 1 + FWX_TAG_BYTES); *data = m + head; *n = (uint16_t)(len - head);
+    return true;
+}
+// Is a CAST with `tag` a chunk of the image with this hash?
+inline bool fwx_tag_matches(const uint8_t* tag, const uint8_t* hash) { return memcmp(tag, hash, FWX_TAG_BYTES) == 0; }
+
 // STATUS: [op][state][total u16][have u16][n][n x (start u16, count u16)]
 inline uint16_t fwx_build_status(const FwxStatus& s, uint8_t* out, uint16_t cap) {
     uint8_t n = s.n > FWX_MAX_RANGES ? FWX_MAX_RANGES : s.n;

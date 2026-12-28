@@ -71,11 +71,57 @@ void test_status_roundtrip() {
     TEST_ASSERT_EQUAL(0, fwx_build_status(s, out, 20));
 }
 
+// A chunk for everyone: carries the image's tag, fits one frame, and is not mistaken for a
+// chunk sent to one node (nor the other way round).
+void test_cast_roundtrip() {
+    uint8_t d[FWX_CHUNK], out[220]; const uint8_t tag[FWX_TAG_BYTES] = {0xDE, 0xAD, 0xBE, 0xEF};
+    for (uint16_t i = 0; i < FWX_CHUNK; i++) d[i] = (uint8_t)(i * 7);
+    uint16_t n = fwx_build_cast(tag, 2047, d, FWX_CHUNK, out, sizeof(out));
+    TEST_ASSERT_EQUAL(1 + FWX_TAG_BYTES + 2 + FWX_CHUNK, n);
+    TEST_ASSERT(n <= 214);                                   // fits one frame beside the 41-byte header
+    uint16_t idx, len; const uint8_t* p; const uint8_t* t;
+    TEST_ASSERT(fwx_parse_cast(out, n, &t, &idx, &p, &len));
+    TEST_ASSERT_EQUAL(2047, idx); TEST_ASSERT_EQUAL(FWX_CHUNK, len);
+    TEST_ASSERT_EQUAL_MEMORY(tag, t, FWX_TAG_BYTES);
+    TEST_ASSERT_EQUAL_MEMORY(d, p, FWX_CHUNK);
+    TEST_ASSERT_FALSE(fwx_parse_data(out, n, &idx, &p, &len));          // not a DATA
+    FwxStatus st; TEST_ASSERT_FALSE(fwx_parse_status(out, n, &st));
+
+    uint16_t m = fwx_build_cast(tag, 5, d, 40, out, sizeof(out));       // a short last chunk
+    TEST_ASSERT(fwx_parse_cast(out, m, &t, &idx, &p, &len));
+    TEST_ASSERT_EQUAL(5, idx); TEST_ASSERT_EQUAL(40, len);
+
+    TEST_ASSERT_EQUAL(0, fwx_build_cast(tag, 1, d, FWX_CHUNK + 1, out, sizeof(out)));
+    TEST_ASSERT_EQUAL(0, fwx_build_cast(tag, 1, d, 0, out, sizeof(out)));
+    TEST_ASSERT_EQUAL(0, fwx_build_cast(tag, 1, d, 10, out, 16));       // no room
+    TEST_ASSERT_FALSE(fwx_parse_cast(out, 1 + FWX_TAG_BYTES + 2, &t, &idx, &p, &len));   // no bytes
+    uint8_t big[1 + FWX_TAG_BYTES + 2 + FWX_CHUNK + 1] = {FWX_CAST};
+    TEST_ASSERT_FALSE(fwx_parse_cast(big, sizeof(big), &t, &idx, &p, &len));             // too long
+    n = fwx_build_data(3, d, FWX_CHUNK, out, sizeof(out));
+    TEST_ASSERT_FALSE(fwx_parse_cast(out, n, &t, &idx, &p, &len));      // a DATA is not a CAST
+}
+
+// Two images in the air at once: a node takes only the chunks of the one it has a manifest for.
+void test_cast_names_its_image() {
+    uint8_t mine[FWX_HASH_BYTES], other[FWX_HASH_BYTES];
+    for (uint8_t i = 0; i < FWX_HASH_BYTES; i++) { mine[i] = (uint8_t)(i + 1); other[i] = (uint8_t)(i + 1); }
+    other[FWX_TAG_BYTES - 1] ^= 1;                                      // differs in the last tag byte only
+    uint8_t d[FWX_CHUNK] = {}, out[220]; uint16_t idx, len; const uint8_t* p; const uint8_t* t;
+    uint16_t n = fwx_build_cast(mine, 0, d, FWX_CHUNK, out, sizeof(out));   // the tag is the start of the hash
+    TEST_ASSERT(fwx_parse_cast(out, n, &t, &idx, &p, &len));
+    TEST_ASSERT(fwx_tag_matches(t, mine));
+    TEST_ASSERT_FALSE(fwx_tag_matches(t, other));
+    other[FWX_TAG_BYTES - 1] ^= 1; other[FWX_TAG_BYTES] ^= 1;           // same tag, different image: caught by the full hash later
+    TEST_ASSERT(fwx_tag_matches(t, other));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_data_roundtrip);
     RUN_TEST(test_receiver_tracks_chunks_and_last_length);
     RUN_TEST(test_missing_ranges);
     RUN_TEST(test_status_roundtrip);
+    RUN_TEST(test_cast_roundtrip);
+    RUN_TEST(test_cast_names_its_image);
     return UNITY_END();
 }

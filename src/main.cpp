@@ -689,6 +689,7 @@ static bool      fw_heard_ann = false;   // a signed announce verified since boo
 #ifdef AGN_FW_LOADER
 static void fw_console(char* a);   // defined with the firmware-update code below
 static void fwx_on_msg(node_id_t src, const uint8_t* pay, uint16_t plen);
+static void fwx_on_cast(const uint8_t* pay, uint16_t plen);
 static bool fwx_manifest(const uint8_t* v);
 static bool fwx_go(const uint8_t* v);
 static void fw_boot_check();
@@ -2331,7 +2332,15 @@ static void on_telem_rx(const uint8_t* buf, uint16_t len, const NetHeader& net, 
 // Every board relays it and prints a STATUS addressed to it (the sending side); only
 // boards with the update loader take DATA and answer QUERY.
 static void on_fw_rx(const uint8_t* buf, uint16_t len, const NetHeader& net, const LinkHeader& lh) {
-    if (!forwarder || net.dst == NODE_ID_BROADCAST) return;
+    if (!forwarder) return;
+    const uint8_t* pay = buf + HEADER_BYTES;
+    uint16_t plen = (uint16_t)(len - HEADER_BYTES);
+    if (net.dst == NODE_ID_BROADCAST) {              // a chunk sent to everyone (`fwcast`)
+#ifdef AGN_FW_LOADER
+        fwx_on_cast(pay, plen);
+#endif
+        return;                                      // one hop: not passed on
+    }
     mesh::PacketRef p{ net.src, net.dst, net.pkt_id, net.ttl };
     mesh::Decision d = forwarder->decide(p);
     if (d.action == mesh::Action::FORWARD && lh.next_hop != LINK_ADDR_BROADCAST) {
@@ -2339,8 +2348,6 @@ static void on_fw_rx(const uint8_t* buf, uint16_t len, const NetHeader& net, con
         return;
     }
     if (d.action != mesh::Action::DELIVER) return;
-    const uint8_t* pay = buf + HEADER_BYTES;
-    uint16_t plen = (uint16_t)(len - HEADER_BYTES);
     mesh::FwxStatus st;
     if (mesh::fwx_parse_status(pay, plen, &st)) {
         static char l[340]; char hx[33]; nid_hex(net.src, hx);
@@ -3568,6 +3575,20 @@ static void handle_command(char* line) {
         uint16_t len = mesh::fwx_build_data(idx, d, n, m, sizeof(m));
         send_loc_unicast(dst, m, len, PKT_FW);
         char l[24]; snprintf(l, sizeof(l), "ok %u", (unsigned)idx); Serial.println(l);
+    } else if (!strcmp(cmd, "fwcast")) {       // fwcast <image tag, 8 hex> <chunk> <hex>: one chunk to every node receiving that image
+        char* t = strtok(nullptr, " "); char* c = strtok(nullptr, " "); char* h = strtok(nullptr, " ");
+        static uint8_t d[mesh::FWX_CHUNK]; uint8_t m[1 + mesh::FWX_TAG_BYTES + 2 + mesh::FWX_CHUNK]; uint8_t tag[mesh::FWX_TAG_BYTES];
+        static uint32_t free_ms = 0;               // nothing confirms these, so the pace is set here
+        uint16_t n = h ? hex_decode(h, d, sizeof(d)) : 0;
+        if (!t || strlen(t) != 2 * sizeof(tag) || hex_decode(t, tag, sizeof(tag)) != sizeof(tag) || !c || !n) {
+            Serial.println("usage: fwcast <image tag, 8 hex> <chunk> <hex>"); return;
+        }
+        if (txq_count > 0 || arq.pending_count() > 0 || (int32_t)(millis() - free_ms) < 0) { Serial.println("busy"); return; }
+        uint16_t idx = (uint16_t)strtoul(c, nullptr, 10);
+        uint16_t len = mesh::fwx_build_cast(tag, idx, d, n, m, sizeof(m));
+        send_loc_flood(m, len, 1, PKT_FW);
+        free_ms = millis() + lora_airtime_ms((uint16_t)(HEADER_BYTES + len)) + mesh::FWX_CAST_GAP_MS;
+        char l[24]; snprintf(l, sizeof(l), "ok %u", (unsigned)idx); Serial.println(l);
     } else if (!strcmp(cmd, "fwquery")) {      // fwquery <node id>: ask what it still misses; answer prints as [fwx]
         char* a = strtok(nullptr, " ");
         node_id_t dst = a ? parse_id(a) : node_id_t{};
@@ -4145,6 +4166,14 @@ static void fwx_on_msg(node_id_t src, const uint8_t* pay, uint16_t plen) {
         if (fw_put((uint32_t)idx * mesh::FWX_CHUNK, data, n)) fwx.mark(idx);
         if (fwx.complete()) fwx_verify();
     }
+}
+// A chunk sent to everyone. Ours if we hold the manifest of the image it names.
+static void fwx_on_cast(const uint8_t* pay, uint16_t plen) {
+    uint16_t idx, n; const uint8_t* data; const uint8_t* tag;
+    if (fwx_state != mesh::FWX_RECEIVING || !mesh::fwx_parse_cast(pay, plen, &tag, &idx, &data, &n)) return;
+    if (!mesh::fwx_tag_matches(tag, fwx_hash) || !fwx.wants(idx, n)) return;
+    if (fw_put((uint32_t)idx * mesh::FWX_CHUNK, data, n)) fwx.mark(idx);
+    if (fwx.complete()) fwx_verify();
 }
 #endif
 
