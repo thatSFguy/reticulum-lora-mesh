@@ -1,5 +1,13 @@
 [
   {
+    "v": "0.27.1",
+    "date": "2027-01-01",
+    "items": [
+      "A node can be switched off without a power switch: hold its button for 5 seconds, or type `off` at the console. Press the button once, press reset, or reconnect power to start it again. On boards without a button, `off` works and reset or power starts the node.",
+      "Tried on the Heltec V4. Not yet tried on the nRF52 boards."
+    ]
+  },
+  {
     "v": "0.27.0",
     "date": "2026-12-31",
     "warn": "Breaking change: nodes on 0.27.0 and nodes on older firmware do not route for each other. Update every node of your mesh. If you update nodes over LoRa, start with the farthest and finish with the one next to you.",
