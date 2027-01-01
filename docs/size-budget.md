@@ -22,7 +22,7 @@ numbers here (+10%) to arm the check for that board.
 | `generic-promicro-nrf52840` | 368640 | 95232 | 290244 | 67140 | v0.15.0 |
 | `seeed-wiotrackerl1-nrf52840` | 382976 | 95232 | 347964 | 86276 | 0.18.0-85-gdc3efa7 |
 | `seeed-solar-nrf52840` | 370688 | 93184 | 336252 | 84532 | v0.18.0+ (2026-12-21) |
-| `heltec-t114-nrf52840` | 373760 | 97280 | 335616 | 84428 | v0.18.0+ (2026-12-21) |
+| `heltec-t114-nrf52840` | 377856 | 97280 | 335616 | 84428 | v0.18.0+ (2026-12-21) |
 | `rak-3401-nrf52840` | 370688 | 93184 | 336524 | 84428 | v0.18.0+ (2026-12-21) |
 | `seeed-t1000e-nrf52840` | TBD | TBD | — | — | — |
 | `heltec-v4-esp32s3` | 753664 | 108544 | 428945 | 68000 | v0.15.0 |
@@ -191,3 +191,6 @@ Baselines were captured from the `main` CI build of v0.15.0
   holds 20 bytes more (the count it carries, the best count and cost ever held, the same for
   the spare): about 1.5 kB of RAM and 2.4 kB of code. These boards were 12 to 600 bytes under
   before. About 37% of RAM is in use, and about 27 kB remain below the 393216-byte loader slot.
+- 2027-01: flash budget raised by 4 KiB on `heltec-t114-nrf52840` (373760 -> 377856), baseline
+  unchanged. Switching a node off (`off`, or its button held for five seconds) costs about 1 kB;
+  the board was 12 bytes under before.
