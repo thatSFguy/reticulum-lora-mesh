@@ -1,5 +1,14 @@
 [
   {
+    "v": "0.27.2",
+    "date": "2027-01-01",
+    "items": [
+      "A node tells the phone or computer attached to it what it can reach: its noise floor and up to eight neighbours, with both directions of each link. The Reticulum web client shows it from version 0.46.0 on (\"Mesh: 3 nodes\", \"one-way only\", \"no node in reach\") and writes each report to its log. Other apps skip it.",
+      "Only nodes with a phone or computer attached need this update. Nothing changes on the radio, and it mixes with 0.27.0 and 0.27.1.",
+      "Not yet tried on a node with a phone attached."
+    ]
+  },
+  {
     "v": "0.27.1",
     "date": "2027-01-01",
     "items": [
