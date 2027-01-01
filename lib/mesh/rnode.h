@@ -26,6 +26,15 @@
 //                                    fork and RNS 1.6.2, and its low nibble is not 0, which
 //                                    would read as packet data of another KISS port.
 //
+//   node sends, unasked              once a minute, and when its connection appears or drops
+//   MESH_LINK (0xE2), OURS           what this node can reach, so a phone shows whether there is
+//                                    a connection before a message is sent:
+//     [1]              layout version
+//     [dBm + 157]      noise floor here, 0 = not measured
+//     [n]              neighbours that follow, best first, at most RN_LINK_NBRS
+//     n * 8 bytes      [id, first 4 bytes] [we hear it, %] [it hears us, %]
+//                      [dBm + 157, 0 = not measured] [dB * 4, signed]
+//
 // Radio parameters are SHADOW values only: stored and echoed, never applied —
 // the real PHY is the mesh's. Data (cmd 0x00) is reported to the caller, which
 // forwards it exactly as plain KISS does. Everything else RNS may send (leave,
@@ -43,6 +52,7 @@ constexpr uint8_t RN_CMD_DATA = 0x00, RN_CMD_FREQUENCY = 0x01, RN_CMD_BANDWIDTH 
                   RN_CMD_RADIO_STATE = 0x06, RN_CMD_DETECT = 0x08,
                   RN_CMD_ST_ALOCK = 0x0B, RN_CMD_LT_ALOCK = 0x0C, RN_CMD_STAT_BAT = 0x27,
                   RN_CMD_STAT_RSSI = 0x23, RN_CMD_STAT_SNR = 0x24, RN_CMD_MESH_HOPS = 0xE1,
+                  RN_CMD_MESH_LINK = 0xE2,
                   RN_CMD_PLATFORM = 0x48, RN_CMD_MCU = 0x49, RN_CMD_FW_VERSION = 0x50;
 constexpr uint8_t RN_DETECT_REQ = 0x73, RN_DETECT_RESP = 0x46;
 constexpr uint8_t RN_PLATFORM_ESP32 = 0x80, RN_PLATFORM_NRF52 = 0x70;
@@ -79,6 +89,38 @@ inline uint16_t rn_signal_frames(const RxSignal& s, uint8_t* out, uint16_t cap) 
     n = (uint16_t)(n + kiss_encode(RN_CMD_STAT_SNR, &q, 1, out + n, (uint16_t)(cap - n)));
     if (s.hops) n = (uint16_t)(n + kiss_encode(RN_CMD_MESH_HOPS, &s.hops, 1, out + n, (uint16_t)(cap - n)));
     return n;
+}
+
+// One neighbour in a MESH_LINK frame. q_rx: how much of it we hear, q_tx: how much of us it
+// says it hears, both 0..100.
+struct RnLinkNbr {
+    uint8_t id[4] = {0, 0, 0, 0};
+    uint8_t q_rx = 0, q_tx = 0;
+    float   rssi = 0, snr = 0;
+    bool    sig = false;                                      // rssi and snr were measured
+};
+constexpr uint8_t  RN_LINK_VERSION = 1;
+constexpr uint8_t  RN_LINK_NBRS = 8;
+constexpr uint16_t RN_LINK_MAX = 3 + 2 * (3 + 8 * RN_LINK_NBRS);   // worst-case escaping
+
+// The MESH_LINK frame. noise_dbm 0 = not measured. Returns bytes written: 0 if `cap` is
+// under RN_LINK_MAX. Neighbours past RN_LINK_NBRS are left out.
+inline uint16_t rn_link_frame(const RnLinkNbr* v, uint8_t n, int noise_dbm, uint8_t* out, uint16_t cap) {
+    if (cap < RN_LINK_MAX) return 0;
+    if (n > RN_LINK_NBRS) n = RN_LINK_NBRS;
+    uint8_t p[3 + 8 * RN_LINK_NBRS];
+    p[0] = RN_LINK_VERSION;
+    p[1] = noise_dbm ? rn_rssi_byte((float)noise_dbm) : 0;
+    p[2] = n;
+    uint16_t o = 3;
+    for (uint8_t i = 0; i < n; i++) {
+        for (uint8_t k = 0; k < 4; k++) p[o++] = v[i].id[k];
+        p[o++] = v[i].q_rx > 100 ? 100 : v[i].q_rx;
+        p[o++] = v[i].q_tx > 100 ? 100 : v[i].q_tx;
+        p[o++] = v[i].sig ? rn_rssi_byte(v[i].rssi) : 0;
+        p[o++] = v[i].sig ? rn_snr_byte(v[i].snr) : 0;
+    }
+    return kiss_encode(RN_CMD_MESH_LINK, p, o, out, cap);
 }
 
 struct RNodeReply {

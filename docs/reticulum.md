@@ -36,6 +36,16 @@ packet took, 1 when it was heard from its origin. RNS skips commands it does not
 not the RNS hop count. RNS sees the mesh as a single link, and a packet whose RNS hop count
 included our relays would be dropped or misdirected.
 
+A second frame of our own, command `0xE2`, tells the host what the node can reach, so a phone
+app can show whether there is a connection before a message is sent. The node sends it when the
+host switches the radio on, once a minute after that, and within a few seconds of its last
+two-way neighbour going or its first one coming. Payload: a layout version (1), the noise floor
+here (dBm + 157, 0 if not measured), a count, and for up to eight neighbours, best first, eight
+bytes each: the first four bytes of the node id, how much of it this node hears (percent), how
+much of this node it says it hears (percent), and the signal it was last heard at (dBm + 157,
+0 if not measured, then dB * 4 signed). A neighbour heard well that hears nothing back is a
+one-way link: messages may leave, and no receipt returns.
+
 While KISS mode is on, USB console text is silenced (the host must see only KISS
 frames). To get the USB console back send KISS command `0xFF`; RNode mode resumes when the port is
 closed or the node restarts;

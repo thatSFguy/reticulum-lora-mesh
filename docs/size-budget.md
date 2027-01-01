@@ -18,7 +18,7 @@ numbers here (+10%) to arm the check for that board.
 | env | flash budget (bytes) | RAM budget (bytes) | baseline flash | baseline RAM | baseline version |
 |---|---|---|---|---|---|
 | `rak-4631-nrf52840` | 368640 | 94208 | 290084 | 67020 | v0.15.0 |
-| `seeed-xiaowio-nrf52840` | 365568 | 95232 | 290556 | 67140 | v0.15.0 |
+| `seeed-xiaowio-nrf52840` | 369664 | 95232 | 290556 | 67140 | v0.15.0 |
 | `generic-promicro-nrf52840` | 368640 | 95232 | 290244 | 67140 | v0.15.0 |
 | `seeed-wiotrackerl1-nrf52840` | 382976 | 95232 | 347964 | 86276 | 0.18.0-85-gdc3efa7 |
 | `seeed-solar-nrf52840` | 370688 | 93184 | 336252 | 84532 | v0.18.0+ (2026-12-21) |
@@ -194,3 +194,6 @@ Baselines were captured from the `main` CI build of v0.15.0
 - 2027-01: flash budget raised by 4 KiB on `heltec-t114-nrf52840` (373760 -> 377856), baseline
   unchanged. Switching a node off (`off`, or its button held for five seconds) costs about 1 kB;
   the board was 12 bytes under before.
+- 2027-01: flash budget raised by 4 KiB on `seeed-xiaowio-nrf52840` (365568 -> 369664), baseline
+  unchanged. The link report to a Reticulum host (KISS command `0xE2`) costs about 1.4 kB; the board
+  was 480 bytes under before.
