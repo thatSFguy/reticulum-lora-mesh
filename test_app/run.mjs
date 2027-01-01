@@ -381,7 +381,10 @@ const tests = {
   async 'how often nodes are asked is a setting, and the gateway line says it'() {
     await fresh({ conf: F.conf({ ask_min: 60, silent_min: 180 }) }); assert.match(await text('#gwbar'), /each about every 60 minutes/);
     await click('#setbtn'); assert.equal(await ev(`document.getElementById('c-ask-min').value`), '60'); assert.match(await text('#confdlg'), /Hidden and removed nodes are never asked/);
-    await type('#c-ask-min', '240'); await type('#c-silent-min', '720'); await click('#confsave');
+    // "silent for" follows by itself, and says so; it is never lowered
+    await type('#c-ask-min', '240'); assert.equal(await ev(`document.getElementById('c-silent-min').value`), '720'); assert.match(await text('#confmsg'), /"Silent for" is now 720 minutes/);
+    await type('#c-ask-min', '100'); assert.equal(await ev(`document.getElementById('c-silent-min').value`), '720');
+    await type('#c-ask-min', '240'); await click('#confsave');
     assert.deepEqual(await calls('settings_set'), [{ value: F.conf({ ask_min: 240, silent_min: 720 }) }]); assert.match(await text('#gwbar'), /each about every 4 hours/);
   },
   async 'settings of the app are shown, changed and refused with the reason'() {

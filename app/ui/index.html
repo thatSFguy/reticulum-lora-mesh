@@ -248,9 +248,9 @@
     <label><input type="checkbox" id="c-reconnect"> Connect to the last gateway by itself: at the start, and when the connection drops</label>
     <label><input type="checkbox" id="c-background"> Keep running next to the clock when the window is closed</label>
     <label>Ask each node for its status every <input type="number" id="c-ask-min" min="5" max="1440"> minutes</label>
+    <div class="note">Each answer costs the node about a second of transmitting, and every repeater on the way as much. Asking less often saves their batteries; what the app shows is then older. Hidden and removed nodes are never asked.</div>
     <label>Ping each mobile node every <input type="number" id="c-ping-min" min="0" max="60"> minutes (0 = never)</label>
     <p class="note">For a drive test: each ping is kept with the route the gateway held to the node, so the list of earlier pings of a node shows where the route went and whether an answer came back. A ping is a small packet, but every node on the way sends it on, so set this back to 0 afterwards. A mobile node that is neither routed to nor heard for half an hour is left alone.</p>
-    <div class="note">Each answer costs the node about a second of transmitting, and every repeater on the way as much. Asking less often saves their batteries; what the app shows is then older. Hidden and removed nodes are never asked.</div>
     <h2>Alerts</h2>
     <label><input type="checkbox" id="c-silent"> A node is silent for <input type="number" id="c-silent-min" min="20" max="1440"> minutes (not the mobile ones)</label>
     <label><input type="checkbox" id="c-batt"> A battery is down to <input type="number" id="c-batt-pct" min="5" max="80"> %</label>

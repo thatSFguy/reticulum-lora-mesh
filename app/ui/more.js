@@ -54,6 +54,15 @@ $('#setbtn').onclick = async () => {
   $('#c-theme').value = conf.theme;
   $('#confdlg').showModal();
 };
+// A node counts as silent only after several questions went unanswered, so "silent for" is at
+// least three times the asking interval (settings.rs checks the same). Raised here, and said,
+// as soon as the interval is typed, instead of refusing the form at Save.
+$('#c-ask-min').oninput = () => {
+  const ask = Math.round(+$('#c-ask-min').value) || 0, least = Math.max(20, ask * 3), s = $('#c-silent-min');
+  if (ask < 5 || least > 1440 || +s.value >= least) return;
+  s.value = least;
+  say($('#confmsg'), `"Silent for" is now ${least} minutes: three times how often a node is asked, so that one missed answer is not an alert.`);
+};
 $('#confno').onclick = () => $('#confdlg').close();
 $('#confsave').onclick = async () => {
   const v = { ...conf };
