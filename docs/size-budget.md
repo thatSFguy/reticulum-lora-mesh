@@ -195,5 +195,5 @@ Baselines were captured from the `main` CI build of v0.15.0
   unchanged. Switching a node off (`off`, or its button held for five seconds) costs about 1 kB;
   the board was 12 bytes under before.
 - 2027-01: flash budget raised by 4 KiB on `seeed-xiaowio-nrf52840` (365568 -> 369664), baseline
-  unchanged. The link report to a Reticulum host (KISS command `0xE2`) costs about 1 kB; the board
-  was 120 bytes under before.
+  unchanged. The link report to a Reticulum host (KISS command `0xE2`) costs about 1.4 kB; the board
+  was 480 bytes under before.
