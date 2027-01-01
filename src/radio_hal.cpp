@@ -128,10 +128,58 @@ static void sd_card_off_bus() {
 }
 #endif
 
+#if defined(ESP32)
+#  include "driver/gpio.h"
+// The lines that stay driven while the node is switched off. A line left to float could wake the
+// radio chip (its select line) or leave the amplifier on.
+static const uint8_t OFF_PINS[] = {
+    LORA_SPI_NSS,
+#  if defined(LORA_VEXT_EN)
+    LORA_VEXT_EN,
+#  endif
+#  if defined(LORA_FEM_EN)
+    LORA_FEM_POWER, LORA_FEM_EN, LORA_FEM_TX_EN, LORA_FEM_KCT_CTX,
+#  endif
+#  if defined(LORA_POWER_EN)
+    LORA_POWER_EN,
+#  endif
+};
+#endif
+
+void RadioHal::power_off() {
+    radio_.sleep();
+#if defined(LORA_FEM_EN)
+    digitalWrite(fem_tx_pin, LOW);
+    digitalWrite(LORA_FEM_EN, LOW);
+    digitalWrite(LORA_FEM_POWER, LOW);
+#endif
+#if defined(LORA_VEXT_EN)
+    digitalWrite(LORA_VEXT_EN, LORA_VEXT_ON_LEVEL == LOW ? HIGH : LOW);
+#endif
+#if defined(LORA_POWER_EN)
+    digitalWrite(LORA_POWER_EN, LOW);
+#else
+    digitalWrite(LORA_SPI_NSS, HIGH);    // the chip sleeps until this line falls
+#endif
+#if defined(ESP32)
+    for (uint8_t pin : OFF_PINS) gpio_hold_en((gpio_num_t)pin);
+#  if !SOC_GPIO_SUPPORT_HOLD_SINGLE_IO_IN_DSLP
+    gpio_deep_sleep_hold_en();
+#  endif
+#endif
+}
+
 int16_t RadioHal::begin(RadioRxCallback on_rx, const RadioCfg& cfg) {
     instance_ = this;
     on_rx_    = on_rx;
     cfg_      = cfg;
+#if defined(ESP32)
+    // After `off`: the lines were held through the sleep.
+    for (uint8_t pin : OFF_PINS) gpio_hold_dis((gpio_num_t)pin);
+#  if !SOC_GPIO_SUPPORT_HOLD_SINGLE_IO_IN_DSLP
+    gpio_deep_sleep_hold_dis();
+#  endif
+#endif
 
     // Bring up board power rails before talking to the radio. No-ops on boards that
     // don't gate the radio supply / antenna boost / FEM (RAK, XIAO, T1000).

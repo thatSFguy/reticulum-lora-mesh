@@ -129,6 +129,9 @@ public:
     // Put the radio chip to sleep (microamps). Nothing wakes it but a reboot: used only
     // by the low-battery cut-off.
     void sleep() { radio_.sleep(); }
+    // Radio to sleep and its amplifier and supply rails off, for switching the node off (`off`).
+    // On an ESP32 the lines are held there through deep sleep; begin() lets them go again.
+    void power_off();
     // Times the radio stopped answering and was set up again, finished work whose interrupt
     // was missed, and how many set-ups in a row have failed (0 = the radio works).
     uint32_t recover_count() const  { return recover_count_; }

@@ -48,6 +48,9 @@
 #include "fs_compat.h"
 #if defined(ESP32)
 #include <nvs_flash.h>
+#include <esp_sleep.h>
+#include "driver/rtc_io.h"
+#include "soc/soc_caps.h"
 #endif
 #include "ble_name.h"
 #include "boot_ids.h"
@@ -795,6 +798,7 @@ static void node_reboot() {
     NVIC_SystemReset();
 #endif
 }
+static void node_off();   // further down
 
 #ifdef AGN_BLE
 // --- BLE peripheral (Nordic UART Service) -----------------------------------
@@ -3954,6 +3958,8 @@ static void handle_command(char* line) {
 #endif
             node_reboot();                     // at once: nothing may be saved again from memory
         }
+    } else if (!strcmp(cmd, "off")) {          // off: switch the node off until its button, a reset or new power
+        node_off();
     } else if (!strcmp(cmd, "reboot")) {
         Serial.println("rebooting"); reboot_at = millis() + 500;
     } else if (!strcmp(cmd, "name")) {         // name | name <friendly text> | name clear
@@ -4307,6 +4313,7 @@ static void handle_command(char* line) {
         Serial.println("rxboost [on|off|default]   (the radio chip's boosted receive gain; saved)");
         for (uint8_t i = 0; i < N_SETTINGS; i++) if (SETTINGS[i].help) Serial.println(SETTINGS[i].help);
         Serial.println("cad [on|off]   (CSMA listen-before-talk; counters in `info`)");
+        Serial.println("off   (switch the node off; its button, a reset or new power starts it again. Holding the button 5 s does the same)");
         Serial.println("register <idhex> | resolve <idhex> | dirdump | nbrdump | batt [cal <mV>] | net [beacon <s>|auto] | loc [<cell>|off] | trace [on|off] | status <id> | ping [<id>] | battdump | kiss [<id>|off] | pub | anndump | ctrlkey [<64hex>|clear] | ctrlsend <hex>");
 #ifdef AGN_BLE
         Serial.println("ble [on|off|unbond] | blepin [random|<6 digits>] | bletest <size> [count]");
@@ -4916,6 +4923,64 @@ static void lowbatt_cutoff() {
     }
 }
 
+// Switch the node off: radio, amplifier, Bluetooth and screen off, processor in its deepest sleep.
+// Never returns. The node starts again, as after a reset, on a press of its button (boards whose
+// button is known to pull its line low), on its reset button, or when power is taken away and put back.
+static void node_off() {
+    Serial.println("[pwr] switching off. To start again: press the button or reset, or take power away and put it back");
+    Serial.flush();
+#ifdef AGN_BLE
+    if (ble_inited) {
+        Bluefruit.Advertising.restartOnDisconnect(false);
+        if (ble_connected) Bluefruit.disconnect(Bluefruit.connHandle());
+        ble_stop_adv();
+    }
+#endif
+    radio.power_off();
+#ifdef AGN_SCREEN
+    screen.on(false);
+#endif
+#ifdef AGN_SCREEN_BUTTON
+    // Still held from the long press: a sleep begun now would end at once.
+    for (uint16_t i = 0; i < 500 && screen_button(); i++) { wdt_feed(); delay(20); }
+#endif
+    delay(200);
+#if defined(ESP32)
+#  if defined(AGN_SCREEN_BUTTON_LOW) && SOC_PM_SUPPORT_EXT0_WAKEUP
+    if (rtc_gpio_is_valid_gpio((gpio_num_t)AGN_SCREEN_BUTTON)) {
+        rtc_gpio_pullup_en((gpio_num_t)AGN_SCREEN_BUTTON);
+        rtc_gpio_pulldown_dis((gpio_num_t)AGN_SCREEN_BUTTON);
+        esp_sleep_enable_ext0_wakeup((gpio_num_t)AGN_SCREEN_BUTTON, 0);
+    }
+#  endif
+    esp_deep_sleep_start();
+#else
+#  if defined(AGN_SCREEN_BUTTON_LOW)
+    nrf_gpio_cfg_sense_input(g_ADigitalPinMap[AGN_SCREEN_BUTTON], NRF_GPIO_PIN_PULLUP, NRF_GPIO_PIN_SENSE_LOW);
+#  endif
+#  ifdef AGN_BLE
+    if (ble_inited) sd_power_system_off();
+#  endif
+    NRF_POWER->SYSTEMOFF = 1;
+#endif
+    for (;;) { }
+}
+
+#ifdef AGN_SCREEN_BUTTON
+// The button held for five seconds switches the node off. It has to be seen released first: a
+// line that reads as pressed from the start (no button fitted, a fault) must not switch a node off.
+static void off_button_tick() {
+    static uint32_t poll_ms = 0, down_ms = 0; static bool armed = false, down = false;
+    if (millis() - poll_ms < 50) return;
+    poll_ms = millis();
+    const bool b = screen_button();
+    if (!b) { armed = true; down = false; return; }
+    if (!armed) return;
+    if (!down) { down = true; down_ms = millis(); return; }
+    if (millis() - down_ms >= 5000) node_off();
+}
+#endif
+
 #ifdef AGN_SCREEN
 // Once a second while lit: a minute after a start (not on a node set to sleep) or a button press.
 static void screen_tick() {
@@ -5125,6 +5190,9 @@ static void agn_loop_once() {
 
 #ifdef AGN_SCREEN
     screen_tick();
+#endif
+#ifdef AGN_SCREEN_BUTTON
+    off_button_tick();
 #endif
 
 #ifdef AGN_APP
