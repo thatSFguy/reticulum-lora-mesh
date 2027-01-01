@@ -4946,7 +4946,7 @@ static void node_off() {
 #endif
     delay(200);
 #if defined(ESP32)
-#  if defined(AGN_SCREEN_BUTTON_LOW) && SOC_PM_SUPPORT_EXT0_WAKEUP
+#  if defined(AGN_SCREEN_BUTTON_LOW) && (SOC_PM_SUPPORT_EXT0_WAKEUP || SOC_PM_SUPPORT_EXT_WAKEUP)   // the older SDK has only the second name
     if (rtc_gpio_is_valid_gpio((gpio_num_t)AGN_SCREEN_BUTTON)) {
         rtc_gpio_pullup_en((gpio_num_t)AGN_SCREEN_BUTTON);
         rtc_gpio_pulldown_dis((gpio_num_t)AGN_SCREEN_BUTTON);
