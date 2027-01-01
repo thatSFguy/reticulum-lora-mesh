@@ -59,6 +59,10 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     if c.prepare("SELECT cleared FROM alert LIMIT 0").is_err() {
         c.execute_batch("ALTER TABLE alert ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0").map_err(|e| e.to_string())?;
     }
+    // added in 0.2.16: the gateway's route when the ping went out, and who sent it
+    if c.prepare("SELECT route FROM ping LIMIT 0").is_err() {
+        c.execute_batch("ALTER TABLE ping ADD COLUMN route TEXT; ALTER TABLE ping ADD COLUMN auto INTEGER NOT NULL DEFAULT 0").map_err(|e| e.to_string())?;
+    }
     Ok(c)
 }
 
@@ -263,21 +267,33 @@ pub struct PingRow {
     pub ms: Option<u32>,
     pub out: Vec<crate::console::PingHop>,
     pub back: Vec<crate::console::PingHop>,
+    /// The gateway's route to the node when the ping went out; None = none, or a ping from before 0.2.16
+    pub route: Option<crate::gateway::RouteView>,
+    /// Sent by the app itself
+    pub auto: bool,
 }
 
 pub fn add_ping(c: &Connection, ts: u64, id: &str, p: &crate::gateway::PingView) -> Result<(), String> {
     let json = |w: &Vec<crate::console::PingHop>| serde_json::to_string(w).unwrap_or_else(|_| "[]".into());
-    c.execute("INSERT INTO ping (ts,id,ms,way_out,way_back) VALUES (?1,?2,?3,?4,?5)", params![ts as i64, id, p.ms, json(&p.out), json(&p.back)])
+    let route = p.route.as_ref().and_then(|r| serde_json::to_string(r).ok());
+    c.execute("INSERT INTO ping (ts,id,ms,way_out,way_back,route,auto) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![ts as i64, id, p.ms, json(&p.out), json(&p.back), route, p.auto])
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
 
 /// The newest pings to a node, newest first
 pub fn pings(c: &Connection, id: &str, limit: u32) -> Result<Vec<PingRow>, String> {
-    let mut q = c.prepare("SELECT ts, ms, way_out, way_back FROM ping WHERE id = ?1 ORDER BY ts DESC, rowid DESC LIMIT ?2").map_err(|e| e.to_string())?;
+    let mut q = c.prepare("SELECT ts, ms, way_out, way_back, route, auto FROM ping WHERE id = ?1 ORDER BY ts DESC, rowid DESC LIMIT ?2").map_err(|e| e.to_string())?;
     let way = |t: String| serde_json::from_str(&t).unwrap_or_default();
     let rows = q
-        .query_map(params![id, limit], |r| Ok(PingRow { ts: r.get::<_, i64>(0)? as u64, ms: r.get(1)?, out: way(r.get(2)?), back: way(r.get(3)?) }))
+        .query_map(params![id, limit], |r| Ok(PingRow {
+                ts: r.get::<_, i64>(0)? as u64,
+                ms: r.get(1)?,
+                out: way(r.get(2)?),
+                back: way(r.get(3)?),
+                route: r.get::<_, Option<String>>(4)?.and_then(|t| serde_json::from_str(&t).ok()),
+                auto: r.get(5)?,
+            }))
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }

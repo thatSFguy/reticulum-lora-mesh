@@ -269,6 +269,7 @@ fn keep_watch(app: tauri::AppHandle) {
                 e.1
             };
             let mobile = alerts::mobile(&s, &db::mobile(&st.db.lock().unwrap()).unwrap_or_default());
+            gateway::set_followed(&mobile);
             let news = w.check(&s, &cfg, &mobile, wanted, &usual_of, now);
             let mut changed = !news.is_empty();
             {
@@ -334,6 +335,7 @@ fn settings_set(app: tauri::AppHandle, state: State<'_, AppState>, value: settin
         let new = settings::Settings { gateway, ..value };
         new.save(&state.dir)?;
         gateway::set_ask_every(new.ask_min);
+        gateway::set_ping_every(new.ping_min);
         *s = new;
     }
     if !background {
@@ -785,7 +787,7 @@ fn node_ping(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> R
 /// The pings sent to a node before, newest first
 #[tauri::command]
 fn node_pings(state: State<'_, AppState>, id: String) -> Result<Vec<db::PingRow>, String> {
-    db::pings(&state.db.lock().unwrap(), &id, 50)
+    db::pings(&state.db.lock().unwrap(), &id, 200)
 }
 
 /// Take a node off the list, or (`remove` false) show it again. Its history and its approval stay.
@@ -923,6 +925,7 @@ pub fn run() {
             let key_pub = ks.as_ref().map(|k| k.pub_hex());
             let set = settings::Settings::load(&dir);
             gateway::set_ask_every(if set.check().is_ok() { set.ask_min } else { 5 });
+            gateway::set_ping_every(if set.check().is_ok() { set.ping_min } else { 0 });
             app.manage(AppState {
                 db: Arc::new(Mutex::new(db)),
                 gw: Mutex::new(None),

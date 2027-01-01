@@ -40,6 +40,46 @@ pub fn set_ask_every(minutes: u32) {
     ASK_EVERY_S.store(minutes as u64 * 60, Ordering::Relaxed);
 }
 
+/// Minutes between two pings to each mobile node, 0 = none (Settings of this app). Each ping is
+/// kept with the route the gateway held when it went out, so a drive can be read back: where the
+/// route went, and whether anything came back over it.
+static PING_EVERY_S: AtomicU64 = AtomicU64::new(0);
+pub fn set_ping_every(minutes: u32) {
+    PING_EVERY_S.store(minutes as u64 * 60, Ordering::Relaxed);
+}
+/// The mobile nodes, as the app knows them (`alerts::mobile`)
+static FOLLOWED: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+pub fn set_followed(ids: &std::collections::BTreeSet<String>) {
+    let mut f = FOLLOWED.lock().unwrap();
+    if *f != *ids {
+        *f = ids.clone();
+    }
+}
+/// A mobile node that is neither routed to nor heard for this long is left alone: without a
+/// route a ping goes to every node in reach and is passed on through the whole mesh.
+const PING_GONE_S: u64 = 30 * 60;
+/// Pings sent by the app itself wait two at a time at most, so one asked for by hand still fits
+const AUTO_PINGS_AT_ONCE: usize = 2;
+
+/// The mobile node to ping now, if one is due: the one not pinged for the longest. Never a hidden
+/// or removed node, the gateway itself, one whose ping is still out, or one that is gone.
+fn next_to_ping(st: &Snapshot, followed: &std::collections::BTreeSet<String>, pinged_at: &BTreeMap<String, Instant>, every: Duration, t: u64) -> Option<String> {
+    let waiting = |v: &NodeView| v.ping.as_ref().is_some_and(|p| p.state == "waiting");
+    if every.is_zero() || st.nodes.values().filter(|v| waiting(v)).count() >= AUTO_PINGS_AT_ONCE {
+        return None;
+    }
+    let off = |id: &str| st.removed.contains_key(id) || st.forgotten.contains_key(id);
+    let heard = |v: &NodeView| v.status_ts.max(v.batt_ts).is_some_and(|h| t < h + PING_GONE_S);
+    let due = |id: &String| pinged_at.get(id).map_or(true, |p| p.elapsed() >= every);
+    let mut c: Vec<&NodeView> = st
+        .nodes
+        .values()
+        .filter(|v| followed.contains(&v.id) && !v.is_gateway && !off(&v.id) && !waiting(v) && (v.route.is_some() || heard(v)) && due(&v.id))
+        .collect();
+    c.sort_by_key(|v| pinged_at.get(&v.id).map(|p| std::cmp::Reverse(p.elapsed())));
+    c.first().map(|v| v.id.clone())
+}
+
 /// The node to ask for its status now, if any is due. First the ones something just changed on,
 /// then the one not asked for the longest. Never a hidden or removed node, the gateway itself,
 /// or a node there is no route to.
@@ -133,6 +173,18 @@ pub struct PingView {
     pub back: Vec<PingHop>,
     /// The gateway node itself printed nothing: it may not know the command
     pub silent: bool,
+    /// The gateway's route to the node when the ping went out; None = it had none
+    pub route: Option<RouteView>,
+    /// Sent by the app itself (mobile nodes), not asked for by hand
+    pub auto: bool,
+}
+
+/// A route of the gateway: the neighbour it sends through, what the route costs, its radio hops
+#[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub struct RouteView {
+    pub via: String,
+    pub cost: i32,
+    pub hops: u32,
 }
 
 #[derive(Serialize, Clone, Default, Debug)]
@@ -155,6 +207,8 @@ pub struct NodeView {
     pub last_asked: Option<u64>,
     /// Radio hops from the gateway, from its routing table
     pub hops: Option<u32>,
+    /// The gateway's route to it in its newest `info`; None = no route
+    pub route: Option<RouteView>,
     pub is_gateway: bool,
     /// Public key from the node's signed announce, and whether the gateway verified it
     pub pub_hex: Option<String>,
@@ -372,7 +426,7 @@ impl Gateway {
             if waiting(v) {
                 return Err("Wait for the answer to the last ping".into());
             }
-            v.ping = Some(PingView { sent_ts: now(), state: "waiting".into(), ms: None, out: Vec::new(), back: Vec::new(), silent: false });
+            v.ping = Some(PingView { sent_ts: now(), state: "waiting".into(), ms: None, out: Vec::new(), back: Vec::new(), silent: false, route: v.route.clone(), auto: false });
         }
         self.out.send(Out::Line(format!("ping {id}"))).map_err(|_| "The gateway stopped".to_string())
     }
@@ -573,6 +627,7 @@ fn run(
     let mut last_keep_check = Instant::now();
     let mut asking: Option<(String, Instant)> = None;
     let mut asked_at: BTreeMap<String, Instant> = BTreeMap::new();
+    let mut pinged_at: BTreeMap<String, Instant> = BTreeMap::new();
     let mut urgent: Vec<String> = Vec::new();
     let mut lines_out: Vec<String> = Vec::new();
     let started = Instant::now();
@@ -628,10 +683,14 @@ fn run(
                     let _ = db::set_forgotten(&db.lock().unwrap(), &n.id, false, ts);
                 }
                 st.error = None;
+                for v in st.nodes.values_mut() {
+                    v.route = None;
+                }
                 for r in &n.routes_to {
                     if r.dst != n.id && !away(&mut st, &db, &r.dst, Some(ts)) {
                         let v = st.nodes.entry(r.dst.clone()).or_insert_with(|| NodeView { id: r.dst.clone(), ..Default::default() });
                         v.hops = Some(r.hops);
+                        v.route = Some(RouteView { via: r.via.clone(), cost: r.cost, hops: r.hops });
                     }
                 }
                 let v = st.nodes.entry(n.id.clone()).or_insert_with(|| NodeView { id: n.id.clone(), ..Default::default() });
@@ -800,6 +859,20 @@ fn run(
                     let v = st.nodes.entry(id.clone()).or_insert_with(|| NodeView { id: id.clone(), ..Default::default() });
                     v.asked += 1;
                     v.last_asked = Some(now());
+                    changed = true;
+                }
+            }
+            // the mobile nodes: a ping each, with the route it went out on
+            if cap.is_none() && started.elapsed() > Duration::from_secs(8) && !fw.lock().unwrap().as_ref().is_some_and(|t| t.active()) {
+                let every = Duration::from_secs(PING_EVERY_S.load(Ordering::Relaxed));
+                let pick = next_to_ping(&state.lock().unwrap(), &FOLLOWED.lock().unwrap(), &pinged_at, every, now());
+                if let Some(id) = pick {
+                    send(&mut conn, &format!("ping {id}"), &mut last_write)?;
+                    pinged_at.insert(id.clone(), Instant::now());
+                    let mut st = state.lock().unwrap();
+                    if let Some(v) = st.nodes.get_mut(&id) {
+                        v.ping = Some(PingView { sent_ts: now(), state: "waiting".into(), ms: None, out: Vec::new(), back: Vec::new(), silent: false, route: v.route.clone(), auto: true });
+                    }
                     changed = true;
                 }
             }
@@ -1023,7 +1096,7 @@ mod tests {
     fn a_ping_result_lands_on_the_node_and_in_the_history() {
         let db = Arc::new(Mutex::new(db::open(std::path::Path::new(":memory:")).unwrap()));
         let state = Arc::new(Mutex::new(Snapshot { running: true, ..Default::default() }));
-        let waiting = || PingView { sent_ts: 100, state: "waiting".into(), ms: None, out: vec![], back: vec![], silent: false };
+        let waiting = || PingView { sent_ts: 100, state: "waiting".into(), ms: None, out: vec![], back: vec![], silent: false, route: Some(RouteView { via: GW.into(), cost: 300, hops: 2 }), auto: true };
         state.lock().unwrap().nodes.insert(NODE.into(), NodeView { id: NODE.into(), ping: Some(waiting()), ..Default::default() });
         let hop = |id8: &str, rssi, blind| PingHop { id8: id8.into(), rssi, snr: 4, blind };
         let answer = console::Ping { id: NODE.into(), seq: 3, ms: Some(1840), out: vec![hop("E30BAA52", -97, true), hop("3B48E8AD", -71, false)], back: vec![hop("8EBA9EF8", -60, false)] };
@@ -1039,6 +1112,7 @@ mod tests {
         assert!(apply(Event::Ping(console::Ping { id: NODE.into(), seq: 4, ms: None, out: vec![], back: vec![] }), &db, &state, &mut asking, &mut urgent));
         assert_eq!(state.lock().unwrap().nodes[NODE].ping.as_ref().unwrap().state, "no answer");
         let kept = db::pings(&db.lock().unwrap(), NODE, 10).unwrap();
+        assert!(kept.iter().all(|r| r.auto && r.route == Some(RouteView { via: GW.into(), cost: 300, hops: 2 })), "kept with the route it went out on");
         assert_eq!(kept.len(), 2);
         assert_eq!((kept[0].ts, kept[0].ms), (200, None), "newest first");
         assert_eq!((kept[1].ts, kept[1].ms, kept[1].out[0].clone(), kept[1].back.len()), (100, Some(1840), hop("E30BAA52", -97, true), 1));
@@ -1177,6 +1251,45 @@ mod tests {
         assert_eq!(next_to_ask(&st, &mut urgent, &asked, Duration::ZERO).as_deref(), Some("C"));
         st.removed.clear();
         assert_eq!(next_to_ask(&st, &mut urgent, &asked, EVERY).as_deref(), Some("A"), "shown again: asked again");
+    }
+
+    /// Only mobile nodes are pinged by the app itself, each when due, and none that is hidden,
+    /// still waiting, or gone from both the routes and the air
+    #[test]
+    fn mobile_nodes_are_pinged_and_no_others() {
+        use std::collections::BTreeSet;
+        let route = || Some(RouteView { via: "C".into(), cost: 300, hops: 2 });
+        let mut st = Snapshot { gateway: Some(GW.into()), ..Default::default() };
+        for id in ["A", "B", "C", GW] {
+            st.nodes.insert(id.into(), NodeView { id: id.into(), route: route(), is_gateway: id == GW, ..Default::default() });
+        }
+        let followed: BTreeSet<String> = ["A", "B", GW].iter().map(|s| s.to_string()).collect();
+        let min = Duration::from_secs(60);
+        let mut at = BTreeMap::new();
+        assert_eq!(next_to_ping(&st, &followed, &at, Duration::ZERO, 1000), None, "switched off in the settings");
+        assert_eq!(next_to_ping(&st, &BTreeSet::new(), &at, min, 1000), None, "no mobile node");
+        assert_eq!(next_to_ping(&st, &followed, &at, min, 1000).as_deref(), Some("A"));
+        at.insert("A".to_string(), Instant::now());
+        assert_eq!(next_to_ping(&st, &followed, &at, min, 1000).as_deref(), Some("B"), "A is not due; C is not mobile");
+        st.removed.insert("B".into(), 1);
+        assert_eq!(next_to_ping(&st, &followed, &at, min, 1000), None, "B is hidden, the gateway is never pinged");
+        st.removed.clear();
+        // no route and not heard for half an hour: left alone; heard lately, or routed to: pinged
+        st.nodes.get_mut("B").unwrap().route = None;
+        assert_eq!(next_to_ping(&st, &followed, &at, min, 10_000), None);
+        st.nodes.get_mut("B").unwrap().batt_ts = Some(10_000 - PING_GONE_S + 1);
+        assert_eq!(next_to_ping(&st, &followed, &at, min, 10_000).as_deref(), Some("B"));
+        st.nodes.get_mut("B").unwrap().batt_ts = Some(10_000 - PING_GONE_S);
+        assert_eq!(next_to_ping(&st, &followed, &at, min, 10_000), None);
+        st.nodes.get_mut("B").unwrap().route = route();
+        // its ping is still out: not another one; two out: nobody
+        let out = |auto| Some(PingView { sent_ts: 1, state: "waiting".into(), ms: None, out: vec![], back: vec![], silent: false, route: None, auto });
+        st.nodes.get_mut("B").unwrap().ping = out(true);
+        assert_eq!(next_to_ping(&st, &followed, &at, min, 1000), None);
+        at.clear();
+        assert_eq!(next_to_ping(&st, &followed, &at, min, 1000).as_deref(), Some("A"));
+        st.nodes.get_mut("C").unwrap().ping = out(false);
+        assert_eq!(next_to_ping(&st, &followed, &at, min, 1000), None, "room is left for a ping asked for by hand");
     }
 
     /// A removed node stays away though the gateway still routes to it, and comes back when asked for

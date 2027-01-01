@@ -20,6 +20,8 @@ pub struct Settings {
     pub silent_min: u32,
     /// Minutes between two status questions to the same node
     pub ask_min: u32,
+    /// Minutes between two pings to each mobile node, 0 = none
+    pub ping_min: u32,
     pub alert_batt: bool,
     /// Percent
     pub batt_pct: u32,
@@ -43,6 +45,7 @@ impl Default for Settings {
             alert_silent: true,
             silent_min: 30,
             ask_min: 5,
+            ping_min: 0,
             alert_batt: true,
             batt_pct: 20,
             alert_noise: true,
@@ -77,6 +80,9 @@ impl Settings {
         let least = 20.max(self.ask_min * 3);
         if !(least..=1440.max(least)).contains(&self.silent_min) {
             return Err(format!("Silent for: {least} to {} minutes (three times how often a node is asked, or more)", 1440.max(least)));
+        }
+        if self.ping_min > 60 {
+            return Err("Ping mobile nodes: every 1 to 60 minutes, or 0 for never".into());
         }
         if !(5..=80).contains(&self.batt_pct) {
             return Err("Battery below: 5 to 80%".into());
@@ -118,6 +124,8 @@ mod tests {
         assert!(Settings { ask_min: 4, ..d.clone() }.check().is_err());
         assert!(Settings { ask_min: 60, ..d.clone() }.check().is_err(), "silent after 30 minutes, asked every 60");
         assert!(Settings { ask_min: 60, silent_min: 180, ..d.clone() }.check().is_ok());
+        assert!(Settings { ping_min: 1, ..d.clone() }.check().is_ok());
+        assert!(Settings { ping_min: 61, ..d.clone() }.check().is_err());
         assert!(Settings { batt_pct: 95, ..d.clone() }.check().is_err());
         assert!(Settings { noise_db: 1, ..d.clone() }.check().is_err());
         assert!(Settings { theme: "dark".into(), ..d.clone() }.check().is_ok());
