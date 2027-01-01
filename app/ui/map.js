@@ -292,6 +292,31 @@ function marker(kind, x, y, sel) {
   if (sel) { ctx.beginPath(); ctx.arc(x, y, r + 6, 0, Math.PI * 2); ctx.lineWidth = 2; ctx.strokeStyle = cssv('--accent'); ctx.stroke(); }
 }
 
+// Where each node is drawn. Nodes in one 1 km cell report the same point, and would lie on top
+// of each other with their links as one line: they are set apart on a ring round that point,
+// in the order of their ids so that they stay where they are from one drawing to the next.
+// `fan`: the shared point, for the spoke that says they belong there.
+function drawnAt(pos) {
+  const at = {}, groups = [];
+  for (const id of Object.keys(pos).sort()) {
+    const p = pos[id]; if (p.single) continue;
+    const [x, y] = toXY(p.lat, p.lon);
+    at[id] = { x, y };
+    if (moving && placing === id) continue;                 // the one being dragged follows the pointer
+    const g = groups.find((q) => Math.hypot(q.x - x, q.y - y) < 3);
+    if (g) g.ids.push(id); else groups.push({ x, y, ids: [id] });
+  }
+  for (const g of groups) {
+    const n = g.ids.length; if (n < 2) continue;
+    const r = Math.max(36, 35 / Math.sin(Math.PI / n)), a0 = n === 2 ? 0 : -Math.PI / 2;
+    g.ids.forEach((id, i) => {
+      const a = a0 + i * 2 * Math.PI / n;
+      at[id] = { x: g.x + r * Math.cos(a), y: g.y + r * Math.sin(a), fan: [g.x, g.y], left: Math.cos(a) < -0.01 };
+    });
+  }
+  return at;
+}
+
 function drawMap() {
   if (!gw || $('#mapwrap').hidden) return;
   const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
@@ -320,12 +345,19 @@ function drawMap() {
       ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = cssv('--est'); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
     }
   }
+  const at = drawnAt(pos);
+  for (const q of Object.values(at)) {
+    if (!q.fan) continue;
+    ctx.globalAlpha = 0.55; ctx.lineWidth = 1; ctx.strokeStyle = cssv('--accent');
+    ctx.beginPath(); ctx.moveTo(q.fan[0], q.fan[1]); ctx.lineTo(q.x, q.y); ctx.stroke();
+    ctx.beginPath(); ctx.arc(q.fan[0], q.fan[1], 2, 0, Math.PI * 2); ctx.fillStyle = cssv('--accent'); ctx.fill(); ctx.globalAlpha = 1;
+  }
   // links
   const ls = links();
   for (const l of ls) {
     const pa = pos[l.a], pb = pos[l.b];
     if (!pa || !pb || pa.single || pb.single) continue;
-    const [x1, y1] = toXY(pa.lat, pa.lon), [x2, y2] = toXY(pb.lat, pb.lon);
+    const { x: x1, y: y1 } = at[l.a], { x: x2, y: y2 } = at[l.b];
     const touches = selected && (l.a === selected || l.b === selected);
     const guess = pa.kind === 'estimated' || pb.kind === 'estimated';
     ctx.globalAlpha = guess ? 0.4 : (selected && !touches ? 0.35 : 1);
@@ -364,11 +396,15 @@ function drawMap() {
       hits.push({ node: id, p, x, y, w: tw / 2 + 4 });
       continue;
     }
+    ({ x, y } = at[id]);
     marker(p.kind, x, y, id === selected);
     const name = names[id] || shortId(id);
     const t = p.kind === 'estimated' ? `${name} (${isMobile(id) ? 'mobile' : 'estimated'})` : name;
-    ctx.lineWidth = 3; ctx.strokeStyle = cssv('--panel'); ctx.strokeText(t, x + 11, y);
-    ctx.fillStyle = p.kind === 'estimated' ? cssv('--est') : cssv('--ink'); ctx.fillText(t, x + 11, y);
+    const tx = at[id].left ? x - 11 : x + 11;                // on the left of a ring the name goes outwards too
+    ctx.textAlign = at[id].left ? 'right' : 'left';
+    ctx.lineWidth = 3; ctx.strokeStyle = cssv('--panel'); ctx.strokeText(t, tx, y);
+    ctx.fillStyle = p.kind === 'estimated' ? cssv('--est') : cssv('--ink'); ctx.fillText(t, tx, y);
+    ctx.textAlign = 'left';
     hits.push({ node: id, p, x, y });
   }
   drawDraft();

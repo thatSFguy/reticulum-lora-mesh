@@ -247,6 +247,8 @@
     <h2>Gateway</h2>
     <label><input type="checkbox" id="c-reconnect"> Connect to the last gateway by itself: at the start, and when the connection drops</label>
     <label><input type="checkbox" id="c-background"> Keep running next to the clock when the window is closed</label>
+    <label>Ask each node for its status every <input type="number" id="c-ask-min" min="5" max="1440"> minutes</label>
+    <div class="note">Each answer costs the node about a second of transmitting, and every repeater on the way as much. Asking less often saves their batteries; what the app shows is then older. Hidden and removed nodes are never asked.</div>
     <h2>Alerts</h2>
     <label><input type="checkbox" id="c-silent"> A node is silent for <input type="number" id="c-silent-min" min="20" max="1440"> minutes (not the mobile ones)</label>
     <label><input type="checkbox" id="c-batt"> A battery is down to <input type="number" id="c-batt-pct" min="5" max="80"> %</label>
@@ -475,6 +477,7 @@ function side(open) { document.body.classList.toggle('side-closed', !open); $('#
 $('#sidebtn').onclick = () => side(document.body.classList.contains('side-closed'));
 side(true);
 
+const every = (min) => min < 120 ? `${min} minutes` : `${+(min / 60).toFixed(1)} hours`;
 function renderBar() {
   const bar = $('#gwbar');
   $('#gwstop').hidden = !(gw && (gw.running || gw.retrying != null)); $('#gwstop').textContent = gw && gw.running ? 'Stop gateway' : 'Stop trying';
@@ -482,7 +485,7 @@ function renderBar() {
   else if (gw && gw.running) {
     bar.innerHTML = `<div class="l1"><b>Gateway:</b> ${gw.gateway ? label(gw.gateway) : '…'} over ${esc(gw.via || '')}${gw.asking ? ` · asking ${label(gw.asking)}` : ''}</div>
       <div class="l2">${instBusy(gw.fw) ? `Installing on ${label(gw.fw.target)}: ${esc(gw.fw.install.title)}.` : fwActive(gw.fw) ? `Sending firmware to ${label(gw.fw.target)}: ${gw.fw.have} of ${gw.fw.total} chunks. Status questions wait until it is done.`
-        : 'Asks one node at a time, each about every 5 minutes; a question and its answer take about a second of airtime.'}</div>`;
+        : `Asks one node at a time, each about every ${every((conf && conf.ask_min) || 5)}; a question and its answer take about a second of airtime.`}</div>`;
   } else if (gw && gw.retrying != null) {
     bar.innerHTML = `<div class="l1"><b>Connecting to the gateway again…</b>${gw.retrying ? ` ${esc(gw.retrying)}` : ''}</div>
       <div class="l2">It goes on by itself; meanwhile, this is what was heard last.</div>`;

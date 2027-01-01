@@ -45,7 +45,7 @@ function applyTheme(t) {
   drawGraphs();
 }
 const CONF_BOX = { reconnect: '#c-reconnect', background: '#c-background', notify: '#c-notify', alert_silent: '#c-silent', alert_batt: '#c-batt', alert_noise: '#c-noise', update_check: '#c-update' };
-const CONF_NUM = { silent_min: '#c-silent-min', batt_pct: '#c-batt-pct', noise_db: '#c-noise-db' };
+const CONF_NUM = { ask_min: '#c-ask-min', silent_min: '#c-silent-min', batt_pct: '#c-batt-pct', noise_db: '#c-noise-db' };
 $('#setbtn').onclick = async () => {
   say($('#confmsg'), ''); $('#exportmsg').textContent = '';
   conf = await invoke('settings_get');
@@ -60,7 +60,7 @@ $('#confsave').onclick = async () => {
   for (const [k, s] of Object.entries(CONF_BOX)) v[k] = $(s).checked;
   for (const [k, s] of Object.entries(CONF_NUM)) v[k] = Math.max(0, Math.round(+$(s).value) || 0);
   v.theme = $('#c-theme').value;
-  try { await invoke('settings_set', { value: v }); conf = v; applyTheme(v.theme); $('#confdlg').close(); }
+  try { await invoke('settings_set', { value: v }); conf = v; applyTheme(v.theme); $('#confdlg').close(); if (typeof renderBar === 'function') renderBar(); }
   catch (e) { say($('#confmsg'), String(e), 'err'); }
 };
 $('#export').onclick = async () => {
@@ -250,5 +250,6 @@ if (invoke) addEventListener('DOMContentLoaded', async () => {
   invoke('alerts_list').then(setAlerts, () => {});
   conf = await invoke('settings_get');
   applyTheme(conf.theme);
+  if (typeof renderBar === 'function') renderBar();   // it says how often nodes are asked
   if (conf.update_check && nowS() - +(localStorage.getItem('updasked') || 0) > 86400) lookForUpdate().catch(() => {});   // offline: another day
 });

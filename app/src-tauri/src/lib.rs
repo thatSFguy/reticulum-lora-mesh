@@ -333,6 +333,7 @@ fn settings_set(app: tauri::AppHandle, state: State<'_, AppState>, value: settin
         let gateway = s.gateway.clone(); // not the page's to change
         let new = settings::Settings { gateway, ..value };
         new.save(&state.dir)?;
+        gateway::set_ask_every(new.ask_min);
         *s = new;
     }
     if !background {
@@ -921,6 +922,7 @@ pub fn run() {
             let ks = keystore::KeyStore::open(&dir).unwrap_or(None);
             let key_pub = ks.as_ref().map(|k| k.pub_hex());
             let set = settings::Settings::load(&dir);
+            gateway::set_ask_every(if set.check().is_ok() { set.ask_min } else { 5 });
             app.manage(AppState {
                 db: Arc::new(Mutex::new(db)),
                 gw: Mutex::new(None),

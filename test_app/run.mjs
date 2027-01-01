@@ -378,6 +378,12 @@ const tests = {
     assert.match(await text(`#leftbd tr[data-id="${OLD}"]`), /Repeater/, 'other boards as they report');
   },
   // ---- the app's settings ----
+  async 'how often nodes are asked is a setting, and the gateway line says it'() {
+    await fresh({ conf: F.conf({ ask_min: 60, silent_min: 180 }) }); assert.match(await text('#gwbar'), /each about every 60 minutes/);
+    await click('#setbtn'); assert.equal(await ev(`document.getElementById('c-ask-min').value`), '60'); assert.match(await text('#confdlg'), /Hidden and removed nodes are never asked/);
+    await type('#c-ask-min', '240'); await type('#c-silent-min', '720'); await click('#confsave');
+    assert.deepEqual(await calls('settings_set'), [{ value: F.conf({ ask_min: 240, silent_min: 720 }) }]); assert.match(await text('#gwbar'), /each about every 4 hours/);
+  },
   async 'settings of the app are shown, changed and refused with the reason'() {
     await fresh({ conf: F.conf({ silent_min: 45, notify: false }) }); await click('#setbtn');
     assert.deepEqual(await ev(`['c-silent-min', 'c-batt-pct', 'c-noise-db'].map(i => document.getElementById(i).value)`), ['45', '20', '10']);
@@ -488,6 +494,17 @@ const tests = {
     const [x, y] = await ev(`(r => [r.x + r.width / 2, r.y + r.height * 0.7])(document.querySelector('#map').getBoundingClientRect())`); await mouse(x, y); await sleep(80);
     const p = await calls('place_node'); assert.equal(p.length, 1); assert.equal(p[0].id, NEAR); assert.ok(!await seen('#placing')); assert.ok(await seen('#ctx'));
     await press('Remove from the map'); assert.equal((await calls('place_node'))[1].lat, null);
+  },
+  async 'nodes at the same place are drawn apart, each link a line of its own'() {
+    const here = { lat: 37.8, lon: -122.4, ts: 1 };
+    await fresh({ placed: { [GW]: here, [NEAR]: here, [FAR]: here } }); await press('Map'); await sleep(80);
+    const at = await ev(`hits.filter(h => h.node && h.p.kind === 'placed').map(h => [h.x, h.y])`); assert.equal(at.length, 3);
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) assert.ok(Math.hypot(at[i][0] - at[j][0], at[i][1] - at[j][1]) > 25, 'two nodes lie on each other');
+    const lines = await ev(`hits.filter(h => h.link && !h.guess).map(h => Math.hypot(h.x1 - h.x2, h.y1 - h.y2))`); assert.ok(lines.length); assert.ok(lines.every(d => d > 25), 'a link of no length');
+    // one node alone stays on its point
+    await fresh({ placed: { [GW]: here } }); await press('Map'); await sleep(80);
+    const [one, mid] = await ev(`[hits.filter(h => h.node && h.p.kind === 'placed').map(h => [h.x, h.y])[0], toXY(37.8, -122.4)]`);
+    assert.ok(Math.hypot(one[0] - mid[0], one[1] - mid[1]) < 1);
   },
   async 'a mobile node is not asked for its place'() {
     const near = { [GW]: { lat: 37.8, lon: -122.4, ts: 1 } }, tray = id => ev(`!!document.querySelector('#tray [data-place="${id}"]')`);

@@ -7,7 +7,8 @@
 //!   their signed announces, and the battery each node last broadcast (every ~6 h);
 //! - `status <id>`: asks one node over the air for its status reply. Airtime: a small query
 //!   flooded through the mesh and a reply of up to ~160 bytes routed back. One question at a
-//!   time, at least `GAP` apart, each node at most every `EVERY`. Nodes answer at most once per
+//!   time, at least `GAP` apart, each node at most every `EVERY`, or as
+//!   seldom as the operator set. Never a hidden or removed node. Nodes answer at most once per
 //!   30 s whoever asks (firmware rule).
 //!
 //! - `ping <id>`, only when the operator asks for one: a few bytes routed to the node and back,
@@ -20,7 +21,7 @@
 
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -30,8 +31,31 @@ use crate::db;
 use crate::fwup;
 use crate::serial::Conn;
 
-/// Each node is asked for its status at most this often
+/// Each node is asked for its status at most this often, unless the operator chose otherwise
 pub const EVERY: Duration = Duration::from_secs(300);
+/// What the operator chose (Settings of this app), in seconds. A status reply costs the node a
+/// transmission of about a second, and every repeater on the way one each: asking less saves power.
+static ASK_EVERY_S: AtomicU64 = AtomicU64::new(EVERY.as_secs());
+pub fn set_ask_every(minutes: u32) {
+    ASK_EVERY_S.store(minutes as u64 * 60, Ordering::Relaxed);
+}
+
+/// The node to ask for its status now, if any is due. First the ones something just changed on,
+/// then the one not asked for the longest. Never a hidden or removed node, the gateway itself,
+/// or a node there is no route to.
+fn next_to_ask(st: &Snapshot, urgent: &mut Vec<String>, asked_at: &BTreeMap<String, Instant>, every: Duration) -> Option<String> {
+    let off = |id: &str| st.removed.contains_key(id) || st.forgotten.contains_key(id);
+    let gw = st.gateway.clone().unwrap_or_default();
+    urgent.retain(|id| !off(id));
+    let due = |id: &String| asked_at.get(id).map_or(true, |t| t.elapsed() > every);
+    let urgent_pick = urgent.iter().find(|id| **id != gw).cloned();
+    urgent_pick.or_else(|| {
+        let mut c: Vec<&NodeView> =
+            st.nodes.values().filter(|v| !v.is_gateway && v.id != gw && !off(&v.id) && v.hops.is_some() && due(&v.id)).collect();
+        c.sort_by_key(|v| asked_at.get(&v.id).map(|t| std::cmp::Reverse(t.elapsed())));
+        c.first().map(|v| v.id.clone())
+    })
+}
 /// Between two questions, whoever they go to
 pub const GAP: Duration = Duration::from_secs(20);
 /// A question not answered within this counts as missed
@@ -763,19 +787,8 @@ fn run(
                 send(&mut conn, "battdump", &mut last_write)?;
                 last_dump = Some(Instant::now());
             } else if asking.is_none() && started.elapsed() > Duration::from_secs(8) && last_ask.map_or(true, |t| t.elapsed() > GAP) {
-                let pick = {
-                    let st = state.lock().unwrap();
-                    let gw = st.gateway.clone().unwrap_or_default();
-                    urgent.retain(|id| !st.removed.contains_key(id) && !st.forgotten.contains_key(id));
-                    let due = |id: &String| asked_at.get(id).map_or(true, |t| t.elapsed() > EVERY);
-                    let urgent_pick = urgent.iter().find(|id| **id != gw).cloned();
-                    urgent_pick.or_else(|| {
-                        let mut c: Vec<&NodeView> =
-                            st.nodes.values().filter(|v| !v.is_gateway && v.id != gw && v.hops.is_some() && due(&v.id)).collect();
-                        c.sort_by_key(|v| asked_at.get(&v.id).map(|t| std::cmp::Reverse(t.elapsed())));
-                        c.first().map(|v| v.id.clone())
-                    })
-                };
+                let every = Duration::from_secs(ASK_EVERY_S.load(Ordering::Relaxed));
+                let pick = next_to_ask(&state.lock().unwrap(), &mut urgent, &asked_at, every);
                 if let Some(id) = pick {
                     urgent.retain(|u| *u != id);
                     send(&mut conn, &format!("status {id}"), &mut last_write)?;
@@ -1142,6 +1155,28 @@ mod tests {
         assert!(g.snapshot().nodes.contains_key(NODE));
         assert!(db::forgotten(&db.lock().unwrap()).unwrap().is_empty());
         g.stop();
+    }
+
+    /// A hidden or removed node is never asked for its status, though the gateway routes to it
+    /// and something marked it as urgent; the others are asked only when their time has come.
+    #[test]
+    fn hidden_nodes_are_not_asked() {
+        let node = |id: &str| NodeView { id: id.into(), hops: Some(1), ..Default::default() };
+        let mut st = Snapshot { gateway: Some(GW.into()), ..Default::default() };
+        for id in ["A", "B", "C", GW] {
+            st.nodes.insert(id.into(), node(id));
+        }
+        st.removed.insert("A".into(), 1);
+        st.forgotten.insert("B".into(), 1);
+        let mut urgent = vec!["A".to_string(), "B".to_string()];
+        let mut asked = BTreeMap::new();
+        assert_eq!(next_to_ask(&st, &mut urgent, &asked, EVERY).as_deref(), Some("C"));
+        assert!(urgent.is_empty());
+        asked.insert("C".to_string(), Instant::now());
+        assert_eq!(next_to_ask(&st, &mut urgent, &asked, EVERY), None, "C is not due, A and B are off the list");
+        assert_eq!(next_to_ask(&st, &mut urgent, &asked, Duration::ZERO).as_deref(), Some("C"));
+        st.removed.clear();
+        assert_eq!(next_to_ask(&st, &mut urgent, &asked, EVERY).as_deref(), Some("A"), "shown again: asked again");
     }
 
     /// A removed node stays away though the gateway still routes to it, and comes back when asked for
