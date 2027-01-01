@@ -31,7 +31,7 @@ export const ble = like('ble.rs', 'BleNode', { address: 'AA:BB:CC:DD:EE:FF', nam
 export const radio = like('console.rs', 'Radio', { freq_hz: 906625000, bw_hz: 62500, sf: 7, cr: 5, power_dbm: 20, sync: '0x4D', preamble: 16 });
 export const info = like('console.rs', 'NodeInfo', { id: NEW, fw: '0.20.0', built: 'Dec 24', board: 'heltec-v3-esp32s3', noise_dbm: null, name: 'Attic', role: 'repeater', neighbors: 1, routes: 3, blocked: [], cell: null, batt_mv: 4000, batt_pct: 80, batt_note: null,
   sleep: false, lowbatt: [3300, 3600], relay: null, duty: null, rxboost: null, radio_restarts: 0, arq_dropped: 0, nbrs: [nbr({ id: GW })], rf: radio(), routes_to: [] });
-export const conf = like('settings.rs', 'Settings', { reconnect: true, gateway: null, notify: true, alert_silent: true, silent_min: 30, alert_batt: true, batt_pct: 20, alert_noise: true, noise_db: 10, background: false, update_check: true, theme: 'system' });
+export const conf = like('settings.rs', 'Settings', { reconnect: true, gateway: null, notify: true, alert_silent: true, silent_min: 30, ask_min: 5, alert_batt: true, batt_pct: 20, alert_noise: true, noise_db: 10, background: false, update_check: true, theme: 'system' });
 export const alert = like('db.rs', 'Alert', { ts: 0, id: NEAR, kind: 'silent', text: '', over_ts: null });
 export const update = like('update.rs', 'Update', { version: '9.9.9', url: 'https://github.com/thatSFguy/reticulum-lora-mesh/releases/tag/app-v9.9.9' });
 export const flash = like('flash.rs', 'View', { phase: 'working', text: 'Writing the firmware', pct: 0 });
