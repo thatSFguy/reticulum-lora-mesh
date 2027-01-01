@@ -1,6 +1,6 @@
 [package]
 name = "rlm-desktop"
-version = "0.2.15"
+version = "0.2.16"
 description = "Set up and look after an RLM mesh"
 edition = "2021"
 license = "AGPL-3.0-only"

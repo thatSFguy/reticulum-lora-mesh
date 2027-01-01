@@ -541,6 +541,21 @@ const tests = {
     // the gateway node itself has no ping
     await pickNode(GW); assert.equal(await text('#pingbox'), '');
   },
+  async 'earlier pings show the route the gateway held, and which ones the app sent'() {
+    const rows = [F.pingRow({ ts: 3000, ms: null, auto: true, route: null }), F.pingRow({ ts: 2000, ms: null, auto: true, route: { via: FAR, cost: 412, hops: 2 } }),
+      F.pingRow({ ts: 1000, auto: true, route: { via: NEAR, cost: 100, hops: 1 }, out: answeredPing().out, back: answeredPing().back })];
+    await fresh({ snap: pingMesh(), pings: rows }); await pickNode(NEAR); await click('#pingold summary'); await until(`!!document.querySelector('#pingrows table')`);
+    const cells = await ev(`[...document.querySelectorAll('#pingrows tbody tr')].map(r => [...r.children].slice(0, 3).map(c => c.textContent.replace(/\\s+/g, ' ').trim()))`);
+    assert.match(cells[0][0], /auto$/); assert.equal(cells[0][1], 'no route'); assert.match(cells[1][1], /^through .+, 2 hops cost 412$/); assert.equal(cells[2][1], 'direct cost 100');
+    assert.deepEqual(cells.map((c) => c[2]), ['no answer', 'no answer', '1.8 s']);
+    // pings from before the route was kept: nothing is claimed about the route
+    await fresh({ snap: pingMesh(), pings: [F.pingRow({ ts: 900, ms: null })] }); await pickNode(NEAR); await click('#pingold summary'); await until(`!!document.querySelector('#pingrows table')`);
+    assert.equal(await ev(`document.querySelector('#pingrows tbody tr').children[1].textContent`), '');
+  },
+  async 'pinging the mobile nodes is a setting, off until asked for'() {
+    await fresh(); await click('#setbtn'); assert.equal(await ev(`document.getElementById('c-ping-min').value`), '0');
+    await type('#c-ping-min', '1'); await click('#confsave'); assert.deepEqual(await calls('settings_set'), [{ value: F.conf({ ping_min: 1 }) }]);
+  },
   async 'a ping is not offered where the firmware cannot do it'() {
     const s = pingMesh(); s.nodes[NEAR].status.fw = '0.24.4'; await fresh({ snap: s }); await pickNode(NEAR);
     assert.ok(!await enabled('#pingnow')); assert.match(await text('#pingbox'), /This node runs 0\.24\.4\. It answers a ping from firmware 0\.25\.0 on/);

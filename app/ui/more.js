@@ -45,7 +45,7 @@ function applyTheme(t) {
   drawGraphs();
 }
 const CONF_BOX = { reconnect: '#c-reconnect', background: '#c-background', notify: '#c-notify', alert_silent: '#c-silent', alert_batt: '#c-batt', alert_noise: '#c-noise', update_check: '#c-update' };
-const CONF_NUM = { ask_min: '#c-ask-min', silent_min: '#c-silent-min', batt_pct: '#c-batt-pct', noise_db: '#c-noise-db' };
+const CONF_NUM = { ask_min: '#c-ask-min', ping_min: '#c-ping-min', silent_min: '#c-silent-min', batt_pct: '#c-batt-pct', noise_db: '#c-noise-db' };
 $('#setbtn').onclick = async () => {
   say($('#confmsg'), ''); $('#exportmsg').textContent = '';
   conf = await invoke('settings_get');
