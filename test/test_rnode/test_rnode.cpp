@@ -217,6 +217,43 @@ static void test_signal_frames() {
     TEST_ASSERT_NOT_EQUAL(0, RN_CMD_MESH_HOPS & 0x0F);
 }
 
+static void test_link_frame() {
+    RnLinkNbr v[RN_LINK_NBRS + 2];
+    for (uint8_t i = 0; i < RN_LINK_NBRS + 2; i++) {
+        v[i].id[0] = 0xC0; v[i].id[1] = 0xDB; v[i].id[2] = i; v[i].id[3] = 0x7E;   // bytes that need escaping
+        v[i].q_rx = (uint8_t)(90 - i); v[i].q_tx = (uint8_t)(i * 10);
+        v[i].rssi = -101.0f; v[i].snr = -3.0f; v[i].sig = (i != 1);
+    }
+    v[2].q_rx = 250;                                                             // clamped
+    uint8_t out[RN_LINK_MAX];
+    TEST_ASSERT_EQUAL_UINT16(0, rn_link_frame(v, 2, -98, out, RN_LINK_MAX - 1));
+    uint16_t n = rn_link_frame(v, RN_LINK_NBRS + 2, -98, out, sizeof(out));      // more than fit
+    TEST_ASSERT_TRUE(n > 0 && n <= RN_LINK_MAX);
+    KissDecoder d; int got = 0;
+    for (uint16_t i = 0; i < n; i++) if (d.feed(out[i])) {
+        got++;
+        const uint8_t* f = d.frame();
+        TEST_ASSERT_EQUAL_UINT16(1 + 3 + 8 * RN_LINK_NBRS, d.len());
+        TEST_ASSERT_EQUAL_HEX8(0xE2, f[0]); TEST_ASSERT_EQUAL_UINT8(1, f[1]);
+        TEST_ASSERT_EQUAL(-98, (int)f[2] - 157); TEST_ASSERT_EQUAL_UINT8(RN_LINK_NBRS, f[3]);
+        const uint8_t* a = f + 4;                                                // first neighbour
+        TEST_ASSERT_EQUAL_HEX8(0xC0, a[0]); TEST_ASSERT_EQUAL_HEX8(0xDB, a[1]); TEST_ASSERT_EQUAL_HEX8(0x7E, a[3]);
+        TEST_ASSERT_EQUAL_UINT8(90, a[4]); TEST_ASSERT_EQUAL_UINT8(0, a[5]);
+        TEST_ASSERT_EQUAL(-101, (int)a[6] - 157); TEST_ASSERT_EQUAL(-12, (int)(int8_t)a[7]);
+        TEST_ASSERT_EQUAL_UINT8(0, a[8 + 6]); TEST_ASSERT_EQUAL_UINT8(0, a[8 + 7]);   // second: not measured
+        TEST_ASSERT_EQUAL_UINT8(100, a[16 + 4]);
+    }
+    TEST_ASSERT_EQUAL(1, got);
+    n = rn_link_frame(v, 0, 0, out, sizeof(out));                                // alone, no noise reading
+    KissDecoder e; got = 0;
+    for (uint16_t i = 0; i < n; i++) if (e.feed(out[i])) {
+        got++; TEST_ASSERT_EQUAL_UINT16(4, e.len());
+        TEST_ASSERT_EQUAL_UINT8(0, e.frame()[2]); TEST_ASSERT_EQUAL_UINT8(0, e.frame()[3]);
+    }
+    TEST_ASSERT_EQUAL(1, got);
+    TEST_ASSERT_NOT_EQUAL(0, RN_CMD_MESH_LINK & 0x0F);
+}
+
 static void test_hops_taken() {
     TEST_ASSERT_EQUAL_UINT8(1, hops_taken(16, 16));          // heard from the origin
     TEST_ASSERT_EQUAL_UINT8(3, hops_taken(16, 14));          // two relays
@@ -230,5 +267,6 @@ int main() {
     RUN_TEST(test_radio_state); RUN_TEST(test_data_passthrough);
     RUN_TEST(test_unknown_and_ignored); RUN_TEST(test_malformed); RUN_TEST(test_rns_startup_stream);
     RUN_TEST(test_web_client_connect); RUN_TEST(test_signal_frames); RUN_TEST(test_hops_taken);
+    RUN_TEST(test_link_frame);
     return UNITY_END();
 }

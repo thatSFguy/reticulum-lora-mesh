@@ -3270,6 +3270,55 @@ static void kiss_host_write(const uint8_t* payload, uint16_t plen, bool ble, con
     else usb_serial.write_raw(kf, kn);
 }
 
+// Tell a Reticulum host what this node can reach (MESH_LINK, lib/mesh/rnode.h): when the host
+// comes on, once a minute, and within a few seconds of the last two-way neighbour going or the
+// first one coming, so a phone shows a lost connection while it is lost.
+static void link_report_tick() {
+    static uint8_t prev_state = 0; static bool prev_up = false;
+    static uint32_t next_ms = 0, check_ms = 0;
+    uint8_t st = kiss_auto() ? (rnode.state() == 1 ? 1 : 0) : 0;     // as in rns_replay_tick
+#ifdef AGN_BLE
+    if (kiss_auto() && ble_rnode_on()) st = 2;
+#endif
+    bool due = st != 0 && prev_state != st;
+    prev_state = st;
+    if (st == 0 || !router) return;
+    uint32_t now = millis();
+    if (!due && (int32_t)(now - check_ms) < 0) return;
+    check_ms = now + 5000;
+
+    mesh::RnLinkNbr v[mesh::RN_LINK_NBRS]; uint8_t n = 0; bool up = false;
+    uint16_t rank[mesh::RN_LINK_NBRS];                       // two-way quality first, then what we hear
+    const mesh::NeighborTable& nt = router->neighbors();
+    for (uint8_t i = 0; i < mesh::MAX_NEIGHBORS; i++) {
+        const mesh::Neighbor* nb = nt.at(i);
+        if (!nb->used) continue;
+        mesh::RnLinkNbr e;
+        memcpy(e.id, nb->id.b, 4);
+        e.q_rx = (uint8_t)(nb->q_rx > 0 ? nb->q_rx * 100 : 0);
+        e.q_tx = (uint8_t)(nb->q_tx > 0 ? nb->q_tx * 100 : 0);
+        if (const AnnCache* ac = ann_cache_find(nb->id)) { e.rssi = ac->rssi; e.snr = ac->snr; e.sig = true; }
+        if (e.q_rx >= 10 && e.q_tx >= 10) up = true;
+        uint16_t r = (uint16_t)((e.q_rx < e.q_tx ? e.q_rx : e.q_tx) * 256u + e.q_rx);
+        uint8_t at = n;                                      // insert in order, drop the worst
+        while (at > 0 && rank[at - 1] < r) at--;
+        if (at >= mesh::RN_LINK_NBRS) continue;
+        uint8_t last = n < mesh::RN_LINK_NBRS ? n : (uint8_t)(mesh::RN_LINK_NBRS - 1);
+        for (uint8_t k = last; k > at; k--) { v[k] = v[k - 1]; rank[k] = rank[k - 1]; }
+        v[at] = e; rank[at] = r;
+        if (n < mesh::RN_LINK_NBRS) n++;
+    }
+    if (up != prev_up) due = true;
+    if (!due && (int32_t)(now - next_ms) < 0) return;
+    if (st == 1 && !(bool)usb_serial) return;
+    prev_up = up; next_ms = now + 60000;
+    uint8_t kf[mesh::RN_LINK_MAX];
+    uint16_t kn = mesh::rn_link_frame(v, n, radio.noise_dbm(), kf, sizeof(kf));
+    if (!kn) return;
+    if (st == 2) host_write(kf, kn);
+    else usb_serial.write_raw(kf, kn);
+}
+
 // When a host switches the RNode radio on, hand it the stored announces, one every 100 ms
 // starting half a second after the handshake, so it learns the network without waiting
 // for every peer to announce again.
@@ -5144,6 +5193,7 @@ static void agn_loop_once() {
     sar_rx_tick();
     rns_fanout_tick();
     rns_replay_tick();
+    link_report_tick();
 
     // 6b) Locator directory: expire timed-out resolutions, and re-register our own ids
     //     before their bindings lapse (keeps the distributed cache fresh).
