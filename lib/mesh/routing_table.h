@@ -23,6 +23,9 @@
 namespace mesh {
 
 constexpr uint8_t MAX_ROUTES = 64;
+constexpr uint8_t  FD_OLD   = 6;        // counts before the newest whose best cost is remembered
+constexpr uint16_t FD_NEVER = 0xFFFF;
+constexpr float    FD_SCALE = 32.0f;
 constexpr uint8_t MAX_HOPS   = 16;     // hop ceiling == "infinity" for this DV
 constexpr float   COST_INF   = 1.0e6f; // unreachable
 constexpr uint8_t MAX_GONE   = 8;      // destinations remembered as lost at one time
@@ -49,6 +52,15 @@ struct Route {
     float     alt_adv    = 0.0f;
     uint16_t  fd_seq     = 0;
     float     fd_cost    = COST_INF;
+    // The same for the counts just before `fd_seq`: fd_old[0] is for fd_seq - 1, and so on, as
+    // cost * FD_SCALE rounded down. FD_NEVER = we held the route and that count passed us by;
+    // 0 = not known (before the route, or before it was lost): refused. The destination's
+    // own beacons bring a new count every period, and a route that comes round through relays is
+    // a few counts behind by then. Judged against `fd_seq` alone it is always "old", and a
+    // node that still hears the destination (however badly, or one way only) never takes the
+    // working route. Judged against what we held at ITS count, it is taken when it is nearer
+    // than that: it cannot be our own word coming back, which would cost more.
+    uint16_t  fd_old[FD_OLD] = {0, 0, 0, 0, 0, 0};
     // Outside that rule, one thing is kept: a spare by a neighbour that hears the destination
     // itself (two hops). It takes over when the route in use fails or is withdrawn, or when it
     // is cheaper at a moment the destination itself was just heard. Never for its cost alone:

@@ -22,14 +22,14 @@ numbers here (+10%) to arm the check for that board.
 | `generic-promicro-nrf52840` | 368640 | 95232 | 290244 | 67140 | v0.15.0 |
 | `seeed-wiotrackerl1-nrf52840` | 382976 | 95232 | 347964 | 86276 | 0.18.0-85-gdc3efa7 |
 | `seeed-solar-nrf52840` | 370688 | 93184 | 336252 | 84532 | v0.18.0+ (2026-12-21) |
-| `heltec-t114-nrf52840` | 377856 | 97280 | 335616 | 84428 | v0.18.0+ (2026-12-21) |
+| `heltec-t114-nrf52840` | 381952 | 98304 | 335616 | 84428 | v0.18.0+ (2026-12-21) |
 | `rak-3401-nrf52840` | 370688 | 93184 | 336524 | 84428 | v0.18.0+ (2026-12-21) |
 | `seeed-t1000e-nrf52840` | TBD | TBD | — | — | — |
-| `heltec-v4-esp32s3` | 753664 | 108544 | 428945 | 68000 | v0.15.0 |
+| `heltec-v4-esp32s3` | 757760 | 109568 | 428945 | 68000 | v0.15.0 |
 | `heltec-v3-esp32s3` | 811008 | 111616 | 736425 | 101260 | v0.18.0+ (2026-12-21) |
 | `seeed-xiaowio-esp32s3` | 720896 | 108544 | 432617 | 68268 | v0.15.0 |
 | `bq-stationg2-esp32s3` | 811008 | 111616 | 733673 | 106140 | v0.24.2+ (2026-12-29) |
-| `lilygo-tlorav21-esp32` | 912384 | 115712 | 829169 | 105008 | v0.18.0-73 |
+| `lilygo-tlorav21-esp32` | 912384 | 116736 | 829169 | 105008 | v0.18.0-73 |
 | `lilygo-tdeck-esp32s3` | 821248 | 166912 | 746517 | 150872 | v0.21.0+ (2026-12-26) |
 | `why-2025badge-esp32c6` | 963584 | 102400 | 875915 | 92680 | v0.20.0+ (2026-12-24) |
 
@@ -197,3 +197,10 @@ Baselines were captured from the `main` CI build of v0.15.0
 - 2027-01: flash budget raised by 4 KiB on `seeed-xiaowio-nrf52840` (365568 -> 369664), baseline
   unchanged. The link report to a Reticulum host (KISS command `0xE2`) costs about 1.4 kB; the board
   was 480 bytes under before.
+- 2027-01: each route remembers the cost it held at the six counts before its newest (12 bytes a
+  route, 768 bytes of RAM for 64 routes, about 1.9 kB of code), so that a route coming round
+  through relays a few counts behind is not refused as old. That put `heltec-t114-nrf52840`
+  1476 bytes of flash and 148 of RAM over, `heltec-v4-esp32s3` 349 and 672, and
+  `lilygo-tlorav21-esp32` 528 of RAM. Flash budgets raised by 4 KiB (`heltec-t114-nrf52840`
+  377856 -> 381952, `heltec-v4-esp32s3` 753664 -> 757760) and RAM by 1 KiB on the three
+  (97280 -> 98304, 108544 -> 109568, 115712 -> 116736), baselines unchanged.
