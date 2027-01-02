@@ -270,6 +270,7 @@
   <div id="fl-form">
     <p>Pick exactly the board you have. The firmware replaces what is on it now; a node that runs RLM keeps its name, key and settings.</p>
     <p><select id="fl-board" aria-label="Board"></select></p>
+    <p id="fl-forcerow" hidden><label><input type="checkbox" id="fl-force"> Install it anyway: the board on this port is not what the node on it says.</label></p>
     <p id="fl-eraserow"><label><input type="checkbox" id="fl-erase"> Erase its settings first: for a board that ran other firmware. A node that ran RLM gets a new identity.</label></p>
     <p class="note" id="fl-ver"></p>
   </div>
@@ -369,6 +370,44 @@ const fwShort = (fw) => { const m = /^\d+\.\d+\.\d+(-\d+)?/.exec(fw || ''); retu
 
 // ---- USB ----
 let ports = [];
+// Which node is on which port. COM numbers change; the node's name does not. Filled by every
+// read over USB. `onPort` holds what a port answered while it stays plugged in. `usbNodes`
+// is kept, by the USB serial number of the board, so a board that sits in its bootloader or
+// runs a broken image still shows under the name it had.
+let onPort = {}, usbNodes = JSON.parse(localStorage.getItem('usbnodes') || '{}');
+function notePort(port, n) {
+  if (!n) { onPort[port] = { none: true, at: Date.now() }; return null; }
+  const who = { id: n.id, name: n.name || '', board: n.board || '', fw: n.fw || '', at: Date.now() };
+  onPort[port] = who;
+  const p = ports.find((x) => x.name === port);
+  if (p && p.serial) { usbNodes[p.serial] = { id: who.id, name: who.name, board: who.board }; localStorage.setItem('usbnodes', JSON.stringify(usbNodes)); }
+  return who;
+}
+const portKnown = (p) => (onPort[p.name] && !onPort[p.name].none && onPort[p.name]) || null;
+const portBefore = (p) => (p.serial && usbNodes[p.serial]) || null;
+function portWho(p) {
+  const w = portKnown(p), o = onPort[p.name], b = portBefore(p);
+  if (w) return `<div class="s who"><b>${esc(w.name || shortId(w.id))}</b> · ${esc(shortId(w.id))}${w.board ? ` · ${esc(boardLabel(w.board))}` : ''}${w.fw ? ` · ${esc(fwShort(w.fw))}` : ''}</div>`;
+  if (b) return `<div class="s who">${o && o.none ? 'No answer now. ' : ''}Last read as <b>${esc(b.name || shortId(b.id))}</b>${b.board ? ` (${esc(boardLabel(b.board))})` : ''}</div>`;
+  if (o && o.none) return '<div class="s who">No node answered: no RLM firmware on it, still starting, or another program has the port.</div>';
+  return '';
+}
+// Ask every board that has not said who it is. One after the other: each takes about 3 seconds.
+async function readAllPorts() {
+  const gwVia = gw && gw.running ? gw.via : '';
+  setBusy(true);
+  try {
+    for (const p of ports.slice()) {
+      if (gwVia === `USB ${p.name}` || portKnown(p)) continue;
+      try { notePort(p.name, (await invoke('read_node', { port: p.name })).node); } catch (e) { notePort(p.name, null); }
+      renderPorts(); renderFwUsb(); setBusy(true);
+    }
+  } finally { setBusy(false); renderPorts(); renderFwUsb(); }
+}
+const whoButton = (id) => {
+  const gwVia = gw && gw.running ? gw.via : '';
+  return ports.some((p) => gwVia !== `USB ${p.name}` && !onPort[p.name]) ? `<p><button id="${id}"${busy ? ' disabled' : ''}>Show which node is on each port</button></p>` : '';
+};
 function renderPorts() {
   const el = $('#usb');
   if (!ports.length) { el.innerHTML = '<p class="note">No node plugged in.</p>'; return; }
@@ -377,12 +416,14 @@ function renderPorts() {
     const isGw = gwVia === `USB ${p.name}`;
     return `<div class="dev">
       <div class="t">${esc(p.name)}${isGw ? '<span class="tag good">gateway</span>' : ''}</div>
+      ${isGw ? '' : portWho(p)}
       <div class="s">${p.family === 'nrf52' ? 'nRF52 board' : 'ESP32 board'} · ${esc(p.label)}</div>
       ${isGw ? '' : `<div class="row"><button class="primary" data-read="${esc(p.name)}">Read</button>
         <button data-gw="${esc(p.name)}">Use as gateway</button>
         <button data-flash="${esc(p.name)}">Install firmware…</button></div>`}
     </div>`;
-  }).join('');
+  }).join('') + whoButton('usbwho');
+  if ($('#usbwho')) $('#usbwho').onclick = readAllPorts;
   el.querySelectorAll('button[data-read]').forEach((b) => b.onclick = () => readUsb(b.dataset.read));
   el.querySelectorAll('button[data-flash]').forEach((b) => b.onclick = () => openFlash(ports.find((p) => p.name === b.dataset.flash)));
   el.querySelectorAll('button[data-gw]').forEach((b) => b.onclick = () => gatewayUsb(b.dataset.gw));
@@ -394,18 +435,20 @@ function renderFwUsb() {
   const gwVia = gw && gw.running ? gw.via : '';
   el.innerHTML = `<h2>By USB cable</h2><p class="note">For every board, new ones too. It takes about a minute, and a node that runs RLM keeps its settings.</p>
     ${ports.length ? ports.map((p) => `<div class="dev"><div class="t">${esc(p.name)}${gwVia === `USB ${p.name}` ? '<span class="tag good">gateway</span>' : ''}</div>
+      ${gwVia === `USB ${p.name}` ? '' : portWho(p)}
       <div class="s">${p.family === 'nrf52' ? 'nRF52 board' : 'ESP32 board'} · ${esc(p.label)}</div>
       ${gwVia === `USB ${p.name}` ? '<div class="note">To update the gateway itself, press "Stop gateway" at the top first.</div>' : `<div class="row"><button data-fwusb="${esc(p.name)}">Install firmware…</button></div>`}</div>`).join('')
-      : '<p class="note">No board is plugged in. Connect one to this computer and it shows here.</p>'}`;
+      : '<p class="note">No board is plugged in. Connect one to this computer and it shows here.</p>'}${whoButton('fwusbwho')}`;
+  if ($('#fwusbwho')) $('#fwusbwho').onclick = readAllPorts;
   el.querySelectorAll('button[data-fwusb]').forEach((b) => b.onclick = () => openFlash(ports.find((p) => p.name === b.dataset.fwusb)));
 }
 
 let nodeRead = null, nodeVia = '', nodeMsg = null;
 async function readUsb(port) {
   setBusy(true); nodeRead = null; nodeMsg = `Reading the node on ${port}…`; openRead();
-  try { nodeRead = await invoke('read_node', { port }); nodeVia = `USB ${port}`; nodeMsg = null; }
+  try { nodeRead = await invoke('read_node', { port }); nodeVia = `USB ${port}`; nodeMsg = null; notePort(port, nodeRead.node); }
   catch (e) { nodeMsg = String(e); }
-  finally { setBusy(false); renderRead(); }
+  finally { setBusy(false); renderRead(); renderPorts(); renderFwUsb(); }
 }
 function openRead() { renderRead(); if (!$('#readdlg').open) $('#readdlg').showModal(); }
 $('#readclose').onclick = () => $('#readdlg').close();
@@ -1193,7 +1236,9 @@ $('#aboutclose').onclick = () => $('#aboutdlg').close();
 $('#scan').onclick = scan;
 let known = new Set();
 function portsChanged(list, atStart) {
-  ports = list; renderPorts(); renderFwUsb();
+  ports = list;
+  for (const k of Object.keys(onPort)) if (!list.some((p) => p.name === k)) delete onPort[k];   // another board may come back under that name
+  renderPorts(); renderFwUsb();
   const fresh = list.filter((p) => !known.has(p.name));
   known = new Set(list.map((p) => p.name));
   // not while the app reconnects (it may be the gateway itself), nor behind the install window

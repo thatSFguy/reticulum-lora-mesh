@@ -73,7 +73,7 @@ export const BACKEND = `(() => {
     node_remove: a => { const s = b.snap; if (a.remove) { (b.gone ||= {})[a.id] = s.nodes[a.id]; delete s.nodes[a.id]; if (!a.forget) s.removed[a.id] = 1; } else { s.nodes[a.id] = b.gone[a.id]; delete s.removed[a.id]; } },
     alerts_list: () => strict(b.alerts, 'alert'), alerts_clear: () => { b.alerts = []; return []; }, settings_get: () => strict(b.conf, 'conf'), settings_set: a => { b.conf = a.value; }, update_check: () => strict(b.update, 'update'),
     node_history: () => strict(b.graphs, 'graphs'), node_pings: () => strict(b.pings || [], 'pings'), history_export: () => 'C:\\\\Users\\\\me\\\\Downloads\\\\RLM-history-1.csv', node_setup: () => strict(b.done, 'done'),
-    ble_scan: () => strict(b.ble, 'ble'), read_node: () => strict(b.read, 'read'), ble_read_node: () => strict(b.read, 'read'), fw_version: () => b.fwver || '0.20.0', key_import: () => '1fcd07ee' + '0'.repeat(56),
+    ble_scan: () => strict(b.ble, 'ble'), read_node: a => { const r = b.reads && b.reads[a.port]; if (r === 'fail') throw 'the port does not answer'; return strict(r || b.read, 'read'); }, ble_read_node: () => strict(b.read, 'read'), fw_version: () => b.fwver || '0.20.0', key_import: () => '1fcd07ee' + '0'.repeat(56),
     app_info: () => ({ version: '0.1.0', commit: 'abc', data_dir: 'd', tile_dir: 't' }) };
   Object.assign(b, window.__START || {}); localStorage.setItem('streets', '0');
   window.__TAURI__ = { core: { invoke: (c, a) => new Promise((ok, no) => setTimeout(() => { b.calls.push([c, a || {}]);

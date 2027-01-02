@@ -226,16 +226,39 @@ function openFlash(p, board) {   // board: as the node on it reports it, if it w
   const boards = p.family === 'nrf52' ? FW_BOARDS : OTHER_BOARDS;
   $('#fl-title').textContent = `Install firmware on ${p.name}`;
   $('#fl-board').innerHTML = '<option value="">Choose the board…</option>' + boards.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('');
-  $('#fl-eraserow').hidden = p.family === 'nrf52'; $('#fl-erase').checked = false;
+  $('#fl-eraserow').hidden = p.family === 'nrf52'; $('#fl-erase').checked = false; $('#fl-forcerow').hidden = true; $('#fl-force').checked = false;
+  if (!board) board = (portKnown(p) || portBefore(p) || {}).board;   // as it said when it was last read
   $('#fl-bar').hidden = true; say($('#fl-msg'), ''); $('#fl-board').value = boards.some(([k]) => k === board) ? board : ''; $('#fl-go').disabled = !$('#fl-board').value; $('#fl-go').hidden = false; $('#fl-read').hidden = true; $('#fl-form').hidden = false;
   $('#fl-ver').textContent = ''; const asked = p.name;
   invoke('fw_version').then((v) => { if (flashPort && flashPort.name === asked) $('#fl-ver').textContent = `Version ${v}, from the project's page.`; }, (e) => { $('#fl-ver').textContent = String(e); });
   $('#flashdlg').showModal();
 }
-$('#fl-board').onchange = () => { $('#fl-go').disabled = !$('#fl-board').value; };
+$('#fl-board').onchange = () => { $('#fl-go').disabled = !$('#fl-board').value; $('#fl-forcerow').hidden = true; $('#fl-force').checked = false; say($('#fl-msg'), ''); };
+// Over USB nothing else checks the board: a wrong image leaves the node silent until the right
+// one is installed. So the node on the port is asked what it is first (about 3 seconds, unless
+// it was read in the last minute). One that does not answer is taken by what it said when it
+// was last read, by its USB serial number; a blank board has nothing to say and goes ahead.
+async function flashBoardSaid(p) {
+  let w = portKnown(p);
+  if (!w || Date.now() - w.at > 60000) {
+    say($('#fl-msg'), 'Asking the node on the port which board it is…');
+    try { w = notePort(p.name, (await invoke('read_node', { port: p.name })).node); } catch (e) { w = null; }
+  }
+  return w && w.board ? w : portBefore(p);
+}
 $('#fl-close').onclick = () => $('#flashdlg').close();
 $('#flashdlg').addEventListener('cancel', (e) => { if (flashing) e.preventDefault(); });   // Escape while it writes
 $('#fl-go').onclick = async () => {
+  const want = $('#fl-board').value;
+  if (!$('#fl-force').checked) {
+    setBusy(true); $('#fl-go').disabled = $('#fl-close').disabled = true;
+    const w = await flashBoardSaid(flashPort);
+    setBusy(false); $('#fl-go').disabled = $('#fl-close').disabled = false; renderPorts(); renderFwUsb();
+    if (w && w.board && w.board !== want) {
+      say($('#fl-msg'), `The node on ${flashPort.name}${w.name ? `, ${w.name},` : ''} says it is a ${boardLabel(w.board)}. You chose the firmware for a ${boardLabel(want)}. With the wrong firmware a node stays silent until the right one is installed.`, 'err');
+      $('#fl-forcerow').hidden = false; return;
+    }
+  }
   flashing = true; setBusy(true); $('#fl-form').hidden = true; $('#fl-go').disabled = $('#fl-close').disabled = true; $('#fl-bar').hidden = false; $('#fl-bar').firstElementChild.style.width = '0';
   say($('#fl-msg'), 'Starting… Leave the board plugged in.');
   try { await invoke('node_flash', { port: flashPort.name, board: $('#fl-board').value, erase: $('#fl-erase').checked });
