@@ -1,5 +1,18 @@
 [
   {
+    "v": "0.28.0",
+    "date": "2027-01-02",
+    "items": [
+      "Smaller firmware. About 38 kB less on the nRF52 boards (a Pro Micro image: 331 kB, was 369 kB) and about 26 kB less on the ESP32 boards. Nothing a node does was taken out: the firmware carried code it never ran (USB drive, camera, MIDI and keyboard support, number formatting it did not need) and a hash function written out twelve times over. An update over LoRa is about a tenth shorter for it.",
+      "Updates over LoRa by difference file. From this release on a node can take the difference between the firmware it runs and the new one, a few per cent of the image, and build the new image from it: minutes, not most of an hour. The web page and the desktop app send it by themselves when the node runs a release and a file exists for it; otherwise the whole image goes as before. The first update that gains from it is the one after 0.28.0, so this update itself still takes the full time.",
+      "The receiver reset is a setting now, and off unless you set it. Until 0.27 every node set its receiver up again every 5 minutes, against a receiver gain that sticks in places with much radio noise. Set it where it is needed: `agc 300` at the node's console for the old behaviour, any value from 10 to 600 seconds, `agc off` to stop. It is kept across restarts and can be set over the radio (setting 16).",
+      "The link report to the attached phone or computer (0.27.2) now lets a neighbour fade when its beacons stop: the figure falls within a few minutes and the neighbour leaves the list. It stayed at its last value before.",
+      "No new transfer is started while a just-installed image is still on its trial.",
+      "Bench commands that only the project's own test scripts use are no longer in release builds: `sbegin`, `sdata`, `xfer`, `dump`, `bletest`. `led` is gone.",
+      "Nothing changes on the radio, and it mixes with 0.27.x. Settings are kept."
+    ]
+  },
+  {
     "v": "0.27.3",
     "date": "2027-01-01",
     "items": [
