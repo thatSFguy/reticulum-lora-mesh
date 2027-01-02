@@ -336,6 +336,18 @@ async function fwLoad() {
   if ((sp >>> 24) !== 0x20 || pc < 0x29000 || pc >= 0x89000) throw new Error('not an image for the update loader layout');
   fwHash = blake2b(fwImg, 28);
 }
+// A difference file from the release the node runs to the image on offer, if the build made
+// one (fw/patch/): a few per cent of the image. None is the usual case; then the whole image goes.
+async function fwLoadPatch(t) {
+  const n = remNodes.get(t), board = $('rem_fw_board').value;
+  if ($('rem_fw_file').files[0] || !board || !n || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(n.fw || '')) return null;
+  try {
+    const r = await fetch(fwBaseUrl() + 'patch/' + board + '-from-' + n.fw + '.patch', { cache: 'no-store' });
+    if (!r.ok) return null;
+    const p = new Uint8Array(await r.arrayBuffer());
+    return (p.length > 32 && p.length <= 196608 && p[12] === 0x04) ? p : null;   // old size, 8 of hash, then a heatshrink patch
+  } catch (e) { return null; }
+}
 function fwProgress(have, total, text) { $('rem_fw_bar').style.width = (total ? 100 * have / total : 0) + '%'; $('rem_fw_txt').textContent = text; }
 async function fwQuery(t) {
   for (let i = 0; i < 8 && !fwStop; i++) {
@@ -347,8 +359,8 @@ async function fwQuery(t) {
   }
   return null;
 }
-async function fwSendChunk(t, idx) {
-  const line = 'fwsend ' + t + ' ' + idx + ' ' + hexOf(fwImg.subarray(idx * FWX_CHUNK, (idx + 1) * FWX_CHUNK));
+async function fwSendChunk(t, idx, data) {
+  const line = 'fwsend ' + t + ' ' + idx + ' ' + hexOf(data.subarray(idx * FWX_CHUNK, (idx + 1) * FWX_CHUNK));
   let cut = false;
   for (const t0 = Date.now(); !fwStop; ) {
     if (Date.now() - t0 > 60000) throw new Error('the connected node did not confirm sending for a minute. Unplug it, plug it in, and start again: only the missing part is sent');
@@ -365,26 +377,38 @@ async function fwStart() {
   await fwAwake(true);
   try {
     fwProgress(0, 0, 'reading the image…'); await fwLoad();
-    const total = Math.ceil(fwImg.length / FWX_CHUNK);
-    rlog('image ' + fwImg.length + ' bytes, ' + total + ' chunks, hash ' + hexOf(fwHash).slice(0, 16) + '…');
-    const man = new Uint8Array(32); new DataView(man.buffer).setUint32(0, fwImg.length, true); man.set(fwHash, 4);
-    await ctrlSet(t, 8, man);
-    const t0 = Date.now(); let sent = 0, had = -1, sentThen = 0, lost = 0;
+    // What goes out: the whole image, or a difference file (the length's top bit says so; the
+    // node takes its chunks in order only, so they go a few at a time with a question between).
+    let patch = await fwLoadPatch(t), data, total, t0, sent, had, sentThen, lost, idle;
+    const begin = async () => {
+      data = patch || fwImg; total = Math.ceil(data.length / FWX_CHUNK);
+      rlog((patch ? 'difference file ' + data.length + ' bytes for an image of ' : 'image ') + fwImg.length + ' bytes, ' + total + ' chunks, hash ' + hexOf(fwHash).slice(0, 16) + '…');
+      const man = new Uint8Array(32); new DataView(man.buffer).setUint32(0, patch ? (data.length | 0x80000000) >>> 0 : data.length, true); man.set(fwHash, 4);
+      await ctrlSet(t, 8, man);
+      t0 = Date.now(); sent = 0; had = -1; sentThen = 0; lost = 0; idle = 0;
+    };
+    await begin();
     while (!fwStop) {
       const q = await fwQuery(t);
       if (!q) throw new Error('the target does not answer. Does it hold this controller key, and is it a build with the update loader?');
       if (q.state === 3) { fwStaged = { t, hash: fwHash };
         fwProgress(1, 1, 'complete and verified on the node (' + Math.round((Date.now() - t0) / 1000) + ' s). Ready to install.');
         rlog('✓ image staged on ' + remLabel(t)); $('rem_fw_install').disabled = false; break; }
+      // A node that cannot use the difference file: it was made from another image (5), an older
+      // firmware that refuses its manifest and stays idle, or anything else that does not fit.
+      if (patch && (q.state === 5 || q.state === 4 || (q.state === 0 && ++idle >= 3) || (q.state === 2 && q.total !== total))) {
+        rlog('the node cannot use the difference file: sending the whole image'); patch = null; await begin();
+        await new Promise(r => setTimeout(r, 3000)); continue; }
+      if (q.state === 5) throw new Error('the node runs another firmware than the difference file was made from');
       if (q.state === 4) throw new Error('the node has a complete image with the wrong hash; start again');
       if (q.state < 2) { fwProgress(0, total, 'waiting for the node to erase its slot…'); await new Promise(r => setTimeout(r, 3000)); continue; }
       if (q.total !== total) throw new Error('the node is receiving a different image');
       if (had >= 0 && sent > sentThen) lost = q.have > had ? 0 : lost + 1;
       had = q.have; sentThen = sent;
       if (lost >= 3) throw new Error('the connected node sends, but the target receives nothing usable. If it is connected over Bluetooth, use USB or update its firmware');
-      let have = q.have;
-      for (const [start, count] of q.missing) for (let i = start; i < start + count && !fwStop; i++) {
-        await fwSendChunk(t, i); sent++; have++;
+      let have = q.have, round = 0;
+      for (const [start, count] of q.missing) for (let i = start; i < start + count && !fwStop && !(patch && round >= 16); i++) {
+        await fwSendChunk(t, i, data); sent++; have++; round++;
         const el = (Date.now() - t0) / 1000, rate = sent * FWX_CHUNK / el;
         fwProgress(Math.min(have, total), total, Math.min(have, total) + ' / ' + total + ' chunks, ' + Math.round(rate) + ' bytes/s, about '
           + Math.max(1, Math.round((total - have) * FWX_CHUNK / rate / 60)) + ' min left');
