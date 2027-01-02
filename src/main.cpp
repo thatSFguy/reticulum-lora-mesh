@@ -3048,14 +3048,16 @@ static void on_rx(const uint8_t* buf, uint16_t len, float rssi, float snr) {
                  (unsigned)len);
     }
 
-    // Float fields printed via Print::print(float, digits) to dodge newlib-nano's
-    // missing %f in snprintf.
+    // The fractions by integer arithmetic: printing a float pulls in several kB of the C
+    // library (and newlib-nano's snprintf has no %f).
+    const int r10 = (int)(rssi * 10 + (rssi < 0 ? -0.5f : 0.5f)), s10 = (int)(snr * 10 + (snr < 0 ? -0.5f : 0.5f));
+    const int q100 = (int)(q * 100 + 0.5f);
+    char fx[56];
+    snprintf(fx, sizeof(fx), "%s%d.%d dBm  snr=%s%d.%d dB  q=%d.%02d",
+             r10 < 0 ? "-" : "", abs(r10) / 10, abs(r10) % 10, s10 < 0 ? "-" : "", abs(s10) / 10, abs(s10) % 10,
+             q100 / 100, q100 % 100);
     Serial.print(line);
-    Serial.print(rssi, 1);
-    Serial.print(" dBm  snr=");
-    Serial.print(snr, 1);
-    Serial.print(" dB  q=");
-    Serial.print(q, 2);
+    Serial.print(fx);
     Serial.print("  neighbors=");
     Serial.print(router ? router->neighbors().count() : 0);
     Serial.print("  routes=");
