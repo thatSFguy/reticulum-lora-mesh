@@ -16,10 +16,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---- web server, browser ----
 const types = { '.html': 'text/html', '.js': 'text/javascript' };
+const asked = [];       // every path the page asked the server for
 const server = http.createServer((q, s) => {
-  const p = decodeURIComponent(q.url.split('?')[0]);
+  const p = decodeURIComponent(q.url.split('?')[0]); asked.push(p);
   if (p === '/fw/generic-promicro-nrf52840.app.bin') return s.end(IMAGE);
-  if (p === '/fw/patch/generic-promicro-nrf52840-from-0.28.0.patch') return s.end(PATCH);
+  if (p === '/fw/patch/generic-promicro-nrf52840-from-0.28.0-3-gabc1234.patch') return s.end(PATCH);
   const f = path.join(ROOT, 'web', p === '/' ? 'index.html' : path.normalize(p));
   fs.readFile(f, (e, d) => { s.writeHead(e ? 404 : 200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); s.end(e ? '' : d); });
 });
@@ -298,8 +299,8 @@ const tests = {
     assert.equal(n.fw.hash, IMAGE_HASH); assert.ok(n.fw.image.equals(IMAGE)); assert.equal(n.installed, null, 'not installed unasked');
     await click('rem_fw_install'); await logHas('applied: firmware install'); assert.ok(n.installed.equals(IMAGE));
   },
-  async 'firmware: a node on a release gets the difference file, in order'() {
-    await fresh(); const n = mesh.nodes[SOLAR]; n.ver = '0.28.0'; n.base = BASE; n.dropChunks = new Set([3, 18]); await connect(); await pick(SOLAR);
+  async 'firmware: a node on a build the page kept gets the difference file, in order'() {
+    await fresh(); const n = mesh.nodes[SOLAR]; n.ver = '0.28.0-3-gabc1234'; n.base = BASE; n.dropChunks = new Set([3, 18]); await connect(); await pick(SOLAR);
     await click('rem_read'); await until('!remReading && !!remNodes.get(rem_target.value).read', 20000);
     await ev(`rem_fw_board.value = 'generic-promicro-nrf52840'`); await click('rem_fw_start'); await until('!fwRun', 30000); assert.match(await text('rem_fw_txt'), /complete and verified/);
     assert.ok(n.fw.patch); assert.equal(n.fw.size, PATCH.length); assert.ok(n.fw.image.equals(IMAGE)); await logHas('difference file ' + PATCH.length + ' bytes');
@@ -309,20 +310,20 @@ const tests = {
   },
   async 'firmware: a node that cannot use the difference file gets the whole image'() {
     // made from another image than the node runs
-    await fresh(); let n = mesh.nodes[SOLAR]; n.ver = '0.28.0'; n.base = 'ffffffffffffffff'; await connect(); await pick(SOLAR);
+    await fresh(); let n = mesh.nodes[SOLAR]; n.ver = '0.28.0-3-gabc1234'; n.base = 'ffffffffffffffff'; await connect(); await pick(SOLAR);
     await click('rem_read'); await until('!remReading && !!remNodes.get(rem_target.value).read', 20000);
     await ev(`rem_fw_board.value = 'generic-promicro-nrf52840'`); await click('rem_fw_start'); await until('!fwRun', 40000); assert.match(await text('rem_fw_txt'), /complete and verified/);
     await logHas('cannot use the difference file'); assert.ok(!n.fw.patch); assert.ok(n.fw.image.equals(IMAGE));
     // firmware that does not know difference files: it ignores that manifest
-    await fresh(); n = mesh.nodes[SOLAR]; n.ver = '0.28.0'; n.noPatch = true; await connect(); await pick(SOLAR);
+    await fresh(); n = mesh.nodes[SOLAR]; n.ver = '0.28.0-3-gabc1234'; n.noPatch = true; await connect(); await pick(SOLAR);
     await click('rem_read'); await until('!remReading && !!remNodes.get(rem_target.value).read', 20000);
     await ev(`rem_fw_board.value = 'generic-promicro-nrf52840'`); await click('rem_fw_start'); await until('!fwRun', 60000); assert.match(await text('rem_fw_txt'), /complete and verified/);
     await logHas('cannot use the difference file'); assert.ok(n.fw.image.equals(IMAGE));
-    // a node on a build between releases: no difference file is asked for
-    await fresh(); n = mesh.nodes[SOLAR]; await connect(); await pick(SOLAR);
+    // a build made by hand: no difference file is asked for
+    await fresh(); asked.length = 0; n = mesh.nodes[SOLAR]; n.ver = '0.28.0-dirty'; await connect(); await pick(SOLAR);
     await click('rem_read'); await until('!remReading && !!remNodes.get(rem_target.value).read', 20000);
     await ev(`rem_fw_board.value = 'generic-promicro-nrf52840'`); await click('rem_fw_start'); await until('!fwRun', 30000);
-    assert.ok(!n.fw.patch); assert.ok(!(await text('remLog')).includes('difference file'));
+    assert.ok(!n.fw.patch); assert.ok(!asked.some(u => u.includes('/patch/')), 'not even asked for'); assert.ok(!(await text('remLog')).includes('difference file'));
   },
   async 'firmware: a stopped transfer continues where it left off'() {
     await fresh(); await connect(); await pick(SOLAR); const n = mesh.nodes[SOLAR];

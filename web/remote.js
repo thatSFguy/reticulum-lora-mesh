@@ -336,11 +336,11 @@ async function fwLoad() {
   if ((sp >>> 24) !== 0x20 || pc < 0x29000 || pc >= 0x89000) throw new Error('not an image for the update loader layout');
   fwHash = blake2b(fwImg, 28);
 }
-// A difference file from the release the node runs to the image on offer, if the build made
-// one (fw/patch/): a few per cent of the image. None is the usual case; then the whole image goes.
+// A difference file from the build the node runs to the image on offer, if the page kept that
+// build (fw/patch/, its last dozen): a few per cent of the image. None is the usual case; then the whole image goes.
 async function fwLoadPatch(t) {
   const n = remNodes.get(t), board = $('rem_fw_board').value;
-  if ($('rem_fw_file').files[0] || !board || !n || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(n.fw || '')) return null;
+  if ($('rem_fw_file').files[0] || !board || !n || !/^\d[0-9A-Za-z.-]{0,47}$/.test(n.fw || '') || /-dirty$/.test(n.fw)) return null;
   try {
     const r = await fetch(fwBaseUrl() + 'patch/' + board + '-from-' + n.fw + '.patch', { cache: 'no-store' });
     if (!r.ok) return null;
