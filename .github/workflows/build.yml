@@ -211,6 +211,9 @@ jobs:
       # Difference files for updates over LoRa (lib/mesh/fwpatch.h): the page keeps the images
       # of its last builds and a patch from each to this one. They come from the page as it is
       # live now. detools is used here only; the node has its own decoder.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: Keep the last builds and make difference files from them
         run: |
           pip install detools==0.53.1
