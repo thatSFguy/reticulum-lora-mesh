@@ -55,6 +55,7 @@
 #include "ble_name.h"
 #include "boot_ids.h"
 #include "fwxfer.h"
+#include "fwpatch.h"
 #include "ping.h"
 #include "duty.h"
 #include "settings.h"
@@ -4506,6 +4507,18 @@ static void fw_console(char* a) {
         fw_install(strtoul(z, nullptr, 10), strtoul(c, nullptr, 16));
     } else if (!strcmp(a, "confirm")) {
         if (fw_trial) fw_confirm(); else Serial.println("[fw] not on trial");
+#ifdef AGN_EVLOG
+    } else if (!strcmp(a, "manifest") || !strcmp(a, "go")) {   // bench: fw manifest <length, 0x80000000 set for a patch> <hash hex> | fw go <hash hex>
+        const bool go = a[0] == 'g';
+        char* z = go ? nullptr : strtok(nullptr, " "); char* hx = strtok(nullptr, " ");
+        uint8_t v[32]; memset(v, 0, sizeof(v));
+        const uint32_t len = z ? strtoul(z, nullptr, 0) : 0;
+        if (!hx || hex_decode(hx, v + (go ? 0 : 4), mesh::FWX_HASH_BYTES) != mesh::FWX_HASH_BYTES) { Serial.println("usage: fw manifest <length> <hash hex> | fw go <hash hex>"); return; }
+        if (!go) { v[0] = (uint8_t)len; v[1] = (uint8_t)(len >> 8); v[2] = (uint8_t)(len >> 16); v[3] = (uint8_t)(len >> 24); }
+        const uint32_t t0 = millis();
+        const bool ok = go ? fwx_go(v) : fwx_manifest(v);
+        snprintf(l, sizeof(l), "fw %s %s (%lu ms)", a, ok ? "taken" : "refused", (unsigned long)(millis() - t0)); Serial.println(l);
+#endif
     } else if (!strcmp(a, "hold")) {                // bench: this boot does not confirm itself
         fw_hold = true; Serial.println("[fw] held: no automatic confirm this boot");
     } else Serial.println("usage: fw | fw put <offset> <hex> | fw crc <bytes> | fw install <bytes> <crc32> | fw confirm | fw hold");
@@ -4517,17 +4530,34 @@ static void fw_console(char* a) {
 // in, the hash is checked over the whole image; only a match makes it installable, by the
 // signed CTRL_SET_FWGO. The manifest is kept in a small file so a restart does not lose
 // the transfer: what is already in flash is counted again at boot.
+//
+// A difference file (fwxfer.h FWX_PATCH_FLAG, fwpatch.h) is a few per cent of the image. It
+// is not kept: each chunk goes through the decoder as it arrives, which reads the running
+// image in slot A and writes the new one to slot B, so chunks are taken in order only. It
+// must have been made from the very image this node runs, which the first bytes say; the
+// result is checked by the same hash. A restart while one is coming in starts it again.
 static mesh::FwxRx fwx;
 static uint8_t     fwx_state = mesh::FWX_IDLE;
 static uint8_t     fwx_hash[mesh::FWX_HASH_BYTES];
 static uint16_t    fwx_page = 0;
+static uint32_t    fwx_img = 0;                  // bytes of the image in slot B (a patch: known when it is complete)
+static bool        fwx_patch = false;
+static mesh::FwPatch fwp;
+static uint8_t     fwx_base[mesh::FWX_BASE_BYTES], fwx_base_n = 0;
+static uint8_t     fwx_own[mesh::FWX_BASE_HASH];  // of the running image
+static bool        fwx_own_known = false;
 static const char     FWX_PATH[] = "/agn_fwx.cfg";
 static const uint32_t FWX_MAGIC  = 0x58464741;   // "AGFX"
-struct __attribute__((packed)) FwxStore { uint32_t magic; uint32_t size; uint8_t hash[mesh::FWX_HASH_BYTES]; uint8_t erased; uint8_t pad[3]; };
+// `size` as in the manifest (with FWX_PATCH_FLAG for a patch). `staged`: a patch has been
+// applied and checked, `image` bytes of slot B are the new image.
+struct __attribute__((packed)) FwxStore { uint32_t magic; uint32_t size; uint8_t hash[mesh::FWX_HASH_BYTES]; uint8_t erased; uint8_t staged; uint8_t pad[2]; uint32_t image; };
+static const int FWX_STORE_027 = 40;             // up to v0.27: without `image`
 
-static void fwx_save(bool erased) {
+static void fwx_save(bool erased, bool staged = false) {
     FwxStore w; memset(&w, 0, sizeof(w));
-    w.magic = FWX_MAGIC; w.size = fwx.size(); memcpy(w.hash, fwx_hash, sizeof(w.hash)); w.erased = erased ? 1 : 0;
+    w.magic = FWX_MAGIC; w.size = fwx.size() | (fwx_patch ? mesh::FWX_PATCH_FLAG : 0);
+    memcpy(w.hash, fwx_hash, sizeof(w.hash)); w.erased = erased ? 1 : 0;
+    w.staged = staged ? 1 : 0; w.image = fwx_img;
     store_save(FWX_PATH, &w, sizeof(w));
 }
 static bool fwx_blank(uint32_t addr, uint32_t n) {
@@ -4538,7 +4568,7 @@ static bool fwx_blank(uint32_t addr, uint32_t n) {
 static void fwx_verify() {
     uint8_t h[mesh::FWX_HASH_BYTES];
     flash_nrf5x_flush();
-    crypto_blake2b(h, sizeof(h), (const uint8_t*)ALN_SLOT_B, fwx.size());
+    crypto_blake2b(h, sizeof(h), (const uint8_t*)ALN_SLOT_B, fwx_img);
     fwx_state = memcmp(h, fwx_hash, sizeof(h)) ? mesh::FWX_BAD : mesh::FWX_STAGED;
     Serial.println(fwx_state == mesh::FWX_STAGED ? "[fwx] image complete, hash ok: staged" : "[fwx] image complete, hash MISMATCH");
 }
@@ -4552,52 +4582,106 @@ static bool fwx_chunk_in_flash(uint16_t idx) {
 }
 static void fwx_boot() {
     FwxStore rec; File f(InternalFS);
+    memset(&rec, 0, sizeof(rec));
     if (!f.open(FWX_PATH, FILE_O_READ)) return;
     int n = f.read((void*)&rec, sizeof(rec)); f.close();
-    if (n != (int)sizeof(rec) || rec.magic != FWX_MAGIC || !fwx.begin(rec.size)) return;
+    if ((n != (int)sizeof(rec) && n != FWX_STORE_027) || rec.magic != FWX_MAGIC) return;
+    fwx_patch = (rec.size & mesh::FWX_PATCH_FLAG) != 0;
+    if (!fwx.begin(rec.size & ~mesh::FWX_PATCH_FLAG, fwx_patch)) { fwx_patch = false; return; }
     memcpy(fwx_hash, rec.hash, sizeof(fwx_hash));
+    fwx_img = fwx_patch ? 0 : fwx.size();
+    if (fwx_patch) {
+        if (rec.staged && rec.image >= 1024 && rec.image <= (uint32_t)ALN_SLOT_PAGES * FWS_PAGE) {
+            fwx_img = rec.image;
+            fwx_verify();
+            if (fwx_state == mesh::FWX_STAGED) { for (uint16_t i = 0; i < fwx.total(); i++) fwx.mark(i); return; }
+        }
+        fwx_img = 0; fwx_state = mesh::FWX_PREPARING; fwx_page = 0;   // the decoder's state is gone: from the start
+        return;
+    }
     if (!rec.erased) { fwx_state = mesh::FWX_PREPARING; fwx_page = 0; return; }
     for (uint16_t i = 0; i < fwx.total(); i++) if (fwx_chunk_in_flash(i)) fwx.mark(i);
     fwx_state = mesh::FWX_RECEIVING;
     if (fwx.complete()) fwx_verify();
 }
 static bool fwx_manifest(const uint8_t* v) {
-    uint32_t size = (uint32_t)v[0] | ((uint32_t)v[1] << 8) | ((uint32_t)v[2] << 16) | ((uint32_t)v[3] << 24);
-    if (size < 1024 || size > (uint32_t)ALN_SLOT_PAGES * FWS_PAGE) return false;
-    bool same = size == fwx.size() && !memcmp(v + 4, fwx_hash, sizeof(fwx_hash));
-    if (same && fwx_state != mesh::FWX_IDLE && fwx_state != mesh::FWX_BAD) return true;   // keep what has arrived
+    const uint32_t raw = (uint32_t)v[0] | ((uint32_t)v[1] << 8) | ((uint32_t)v[2] << 16) | ((uint32_t)v[3] << 24);
+    const bool patch = (raw & mesh::FWX_PATCH_FLAG) != 0;
+    const uint32_t size = raw & ~mesh::FWX_PATCH_FLAG;
+    if (size < (patch ? (uint32_t)mesh::FWX_BASE_BYTES + 8 : 1024u) || size > (uint32_t)ALN_SLOT_PAGES * FWS_PAGE) return false;
+    const bool same_hash = !memcmp(v + 4, fwx_hash, sizeof(fwx_hash));
+    if (same_hash && fwx_state == mesh::FWX_STAGED) return true;          // that image is here already, however it came
+    const bool same = same_hash && size == fwx.size() && patch == fwx_patch;
+    if (same && (fwx_state == mesh::FWX_PREPARING || fwx_state == mesh::FWX_RECEIVING)) return true;   // keep what has arrived
     flash_nrf5x_flush();
-    fwx.begin(size); memcpy(fwx_hash, v + 4, sizeof(fwx_hash));
+    fwx.begin(size, patch); memcpy(fwx_hash, v + 4, sizeof(fwx_hash));
+    fwx_patch = patch; fwx_img = patch ? 0 : size;
     fwx_state = mesh::FWX_PREPARING; fwx_page = 0;
     fwx_save(false);
-    Serial.println("[fwx] manifest accepted, erasing the slot");
+    Serial.println(patch ? "[fwx] manifest accepted (difference file), erasing the slot" : "[fwx] manifest accepted, erasing the slot");
     return true;
 }
 static bool fwx_go(const uint8_t* v) {
     if (fwx_state != mesh::FWX_STAGED || memcmp(v, fwx_hash, sizeof(fwx_hash))) return false;
-    uint32_t size = fwx.size();
+    uint32_t size = fwx_img;
     InternalFS.remove(FWX_PATH);                 // after the swap slot B holds the old image
-    fwx_state = mesh::FWX_IDLE; fwx.clear();
+    fwx_state = mesh::FWX_IDLE; fwx.clear(); fwx_patch = false; fwx_img = 0;
     fw_install(size, fw_crc(ALN_SLOT_B, size));
     if (!reboot_at) return false;
     reboot_at = millis() + 3000;                 // let the acknowledgement go out first
     return true;
 }
 static void fwx_status_line(char* l, size_t cap) {
-    snprintf(l, cap, "fwx state=%u have=%u/%u", (unsigned)fwx_state, (unsigned)fwx.have(), (unsigned)fwx.total());
+    snprintf(l, cap, "fwx state=%u have=%u/%u%s", (unsigned)fwx_state, (unsigned)fwx.have(), (unsigned)fwx.total(), fwx_patch ? " patch" : "");
 }
+static bool fwx_sink(void*, uint32_t off, const uint8_t* data, uint16_t n) { return fw_put(off, data, n); }
 static void fwx_tick() {
     if (fwx_state != mesh::FWX_PREPARING) return;
-    uint16_t pages = (uint16_t)((fwx.size() + FWS_PAGE - 1) / FWS_PAGE);
+    // A patch: the whole slot, its image may be larger than what is sent.
+    uint16_t pages = fwx_patch ? (uint16_t)ALN_SLOT_PAGES : (uint16_t)((fwx.size() + FWS_PAGE - 1) / FWS_PAGE);
     if (fwx_page < pages) {                       // one page a pass: an erase takes about 85 ms
         uint32_t a = ALN_SLOT_B + (uint32_t)fwx_page * FWS_PAGE;
         if (!fwx_blank(a, FWS_PAGE)) flash_nrf5x_erase(a);
         fwx_page++;
         return;
     }
+    if (fwx_patch) {
+        if (!fwx_own_known) {                     // once a boot: about a second
+            uint8_t h[mesh::FWX_HASH_BYTES];
+            crypto_blake2b(h, sizeof(h), (const uint8_t*)ALN_SLOT_A, fw_own_size());
+            memcpy(fwx_own, h, sizeof(fwx_own)); fwx_own_known = true;
+        }
+        fwx_base_n = 0;
+        fwp.begin((const uint8_t*)ALN_SLOT_A, fw_own_size(), (uint32_t)ALN_SLOT_PAGES * FWS_PAGE, fwx_sink, nullptr);
+    }
     fwx_save(true);
     fwx_state = mesh::FWX_RECEIVING;
     Serial.println("[fwx] slot erased, receiving");
+}
+// The next chunk of a difference file, in order.
+static void fwx_patch_in(const uint8_t* data, uint16_t n) {
+    while (n && fwx_base_n < mesh::FWX_BASE_BYTES) { fwx_base[fwx_base_n++] = *data++; n--; }
+    if (fwx_base_n < mesh::FWX_BASE_BYTES) return;
+    if (fwx_base_n == mesh::FWX_BASE_BYTES) {     // the image it was made from: is that what runs here?
+        fwx_base_n++;
+        const uint32_t old = (uint32_t)fwx_base[0] | ((uint32_t)fwx_base[1] << 8) | ((uint32_t)fwx_base[2] << 16) | ((uint32_t)fwx_base[3] << 24);
+        if (old != fw_own_size() || memcmp(fwx_base + 4, fwx_own, mesh::FWX_BASE_HASH)) {
+            fwx_state = mesh::FWX_WRONG_BASE;
+            Serial.println("[fwx] difference file is for another image than this node runs");
+            return;
+        }
+    }
+    const mesh::FwpResult r = fwp.feed(data, n);
+    if (r == mesh::FWP_MORE) return;
+    if (r == mesh::FWP_DONE && fwx.complete()) {
+        fwx_img = fwp.new_size();
+        fwx_verify();
+        if (fwx_state == mesh::FWX_STAGED) fwx_save(true, true);
+        return;
+    }
+    // Damaged, or it ended before or after the last chunk: the hash would say so too.
+    char l[56]; snprintf(l, sizeof(l), "[fwx] difference file does not apply (%u)", (unsigned)r); Serial.println(l);
+    fwx_state = mesh::FWX_BAD;
 }
 static void fwx_on_msg(node_id_t src, const uint8_t* pay, uint16_t plen) {
     uint16_t idx, n; const uint8_t* data;
@@ -4607,6 +4691,14 @@ static void fwx_on_msg(node_id_t src, const uint8_t* pay, uint16_t plen) {
         uint16_t len = mesh::fwx_build_status(st, out, sizeof(out));
         if (len) send_loc_unicast(src, out, len, PKT_FW);
     } else if (fwx_state == mesh::FWX_RECEIVING && mesh::fwx_parse_data(pay, plen, &idx, &data, &n) && fwx.wants(idx, n)) {
+        if (fwx_patch) {
+            fwx.mark(idx);
+            fwx_patch_in(data, n);
+            if (fwx_state == mesh::FWX_RECEIVING && fwx.complete()) {     // all chunks in and the image is not complete
+                Serial.println("[fwx] difference file ended early"); fwx_state = mesh::FWX_BAD;
+            }
+            return;
+        }
         if (fw_put((uint32_t)idx * mesh::FWX_CHUNK, data, n)) fwx.mark(idx);
         if (fwx.complete()) fwx_verify();
     }
