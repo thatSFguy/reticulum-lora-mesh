@@ -634,7 +634,7 @@ async fn fw_start(
     file: Option<String>,
     label: String,
 ) -> Result<(), String> {
-    // what the node runs now, when it is a release: there may be a difference file from it
+    // what the node runs now: the web page may hold a difference file from that build
     let runs = {
         let gw = state.gw.lock().unwrap();
         let g = gw.as_ref().ok_or("The gateway is not connected")?;
@@ -642,7 +642,7 @@ async fn fw_start(
         if v.is_gateway {
             return Err("This node is the gateway: update it over USB (Nearby nodes, Install firmware)".into());
         }
-        v.status.and_then(|s| s.fw).filter(|f| fwup::is_release(f))
+        v.status.and_then(|s| s.fw).filter(|f| fwup::patch_from(f))
     };
     // the version is read with the image, and believed only if it is in it
     let (img, version, patch) = match (file, board) {

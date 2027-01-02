@@ -63,10 +63,12 @@ pub fn check_image(img: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// "0.28.0": a release, for which a difference file may exist (not "0.28.0-3-gabc1234")
-pub fn is_release(v: &str) -> bool {
-    let mut n = 0;
-    v.split('.').all(|p| { n += 1; !p.is_empty() && p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit()) }) && n == 3
+/// A version a node reports, as it may be part of a file name on the web page: the page keeps
+/// difference files from its last builds ("0.28.0", "0.28.0-3-gabc1234"). A build made by
+/// hand ("-dirty") never has one.
+pub fn patch_from(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 48 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && v.as_bytes()[0].is_ascii_digit() && !v.ends_with("-dirty")
 }
 
 /// Does this look like a difference file: old size, 8 bytes of hash, then a detools
@@ -620,11 +622,12 @@ mod tests {
 
     #[test]
     fn releases_and_patch_files() {
-        assert!(is_release("0.28.0"));
-        assert!(!is_release("0.28.0-3-gabc1234"));
-        assert!(!is_release("0.28"));
-        assert!(!is_release("v0.28.0"));
-        assert!(!is_release("../0.1"));
+        assert!(patch_from("0.28.0"));
+        assert!(patch_from("0.28.0-3-gabc1234"));
+        assert!(!patch_from("0.28.0-3-gabc1234-dirty"));
+        assert!(!patch_from(""));
+        assert!(!patch_from("../0.1"));
+        assert!(!patch_from("0.28.0/x"));
         assert!(check_patch(&patch(5000)));
         assert!(!check_patch(&patch(20)));
         let mut bad = patch(5000);
