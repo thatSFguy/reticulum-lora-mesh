@@ -114,6 +114,7 @@ the node and not acknowledged.
 | 13 | relay | u8 0/1: pass on frames for other nodes or only its own (v0.26.0). Unset, a repeater relays and a companion does not (v0.26.1) | `relay on\|off\|auto` |
 | 14 | boosted receive gain | u8 0 off, 1 on, 2 the board's default. Refused on a radio chip without it (v0.26.0) | `rxboost on\|off\|default` |
 | 15 | transmit limit | u8 percent of the time, 1..100; 100 = none (v0.26.0) | `duty <percent>` |
+| 16 | receiver reset | u16 seconds between resets, 10..600; 0 = never, the default (v0.28.0). The radio chip's automatic gain can stick after a strong signal and leave it nearly deaf; a reset sets the receiver up again. For places with much noise. Until v0.27 every node did it every 5 minutes | `agc off\|<seconds>` |
 
 Key 7 is signed by the key it replaces. A node given a key nobody holds can only be
 recovered at its USB or BLE console, so `rlmctl` exposes it in the HTTP API only, behind
@@ -172,7 +173,7 @@ need firmware that has it.
 
 Then one byte for the noise the node's radio hears with nothing on the air, printed as
 `noise=-113` (dBm) once it is known. About -115 is a quiet place. `info` prints it in its
-`rx noise=` line, with the receiver resets (`agc [on|off|reset]`). The figure is
+`rx noise=` line, with the receiver resets (`agc [off|<seconds>|reset]`). The figure is
 the median of the last 32 readings of 6.4 s each (about three and a half minutes), so one loud
 neighbour on the air does not show as noise; `info` also prints `peak=`, the highest of those
 readings, where noise that comes in bursts shows, and `last=`, the newest.

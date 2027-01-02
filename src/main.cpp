@@ -387,7 +387,8 @@ static __attribute__((noinline)) bool rxb_set(uint8_t how) {
 // says it outright and is kept.
 static const char     OPT_PATH[] = "/agn_opt.cfg";
 static const uint32_t OPT_MAGIC  = 0x324F4741;   // "AGO2" (v0.26.0 wrote "AGOP" with relay 0/1 only: not read, so every node starts by role)
-struct __attribute__((packed)) OptStore { uint32_t magic; uint8_t relay; uint8_t duty; };
+struct __attribute__((packed)) OptStore { uint32_t magic; uint8_t relay; uint8_t duty; uint16_t agc_s; };
+static const int OPT_BYTES_026 = 6;               // up to v0.27: without agc_s
 static const uint8_t   RELAY_OFF = 0, RELAY_ON = 1, RELAY_AUTO = 2;
 static uint8_t         relay_cfg = RELAY_AUTO;   // what was set
 static bool            relay_on = true;          // what holds now (relay_refresh)
@@ -401,12 +402,13 @@ static void opt_load() {
     if (!f.open(OPT_PATH, FILE_O_READ)) return;
     int n = f.read((void*)&rec, sizeof(rec));
     f.close();
-    if (n != (int)sizeof(rec) || rec.magic != OPT_MAGIC) return;
+    if ((n != (int)sizeof(rec) && n != OPT_BYTES_026) || rec.magic != OPT_MAGIC) return;
     relay_cfg = rec.relay <= RELAY_AUTO ? rec.relay : RELAY_AUTO;
     duty.set(rec.duty, millis());
+    if (n == (int)sizeof(rec)) radio.set_agc_reset_s(rec.agc_s);
 }
 static __attribute__((noinline)) void opt_save() {
-    OptStore want; want.magic = OPT_MAGIC; want.relay = relay_cfg; want.duty = duty.percent();
+    OptStore want; want.magic = OPT_MAGIC; want.relay = relay_cfg; want.duty = duty.percent(); want.agc_s = radio.agc_reset_s();
     store_save(OPT_PATH, &want, sizeof(want));
 }
 static const char* opt_line(char* l, size_t cap) {
@@ -2155,6 +2157,8 @@ static bool set_loc(const uint8_t* v) {
 }
 static bool set_relay(const uint8_t* v)   { relay_cfg = v[0] ? RELAY_ON : RELAY_OFF; relay_refresh(); opt_save(); return true; }
 static bool set_rxboost(const uint8_t* v) { return rxb_set(v[0]); }
+static bool set_agc(const uint8_t* v)     { if (!radio.set_agc_reset_s((uint16_t)(v[0] | (v[1] << 8)))) return false; opt_save(); return true; }
+static int32_t now_agc()     { return radio.agc_reset_s(); }
 static bool set_duty(const uint8_t* v)    { if (!duty.set(v[0], millis())) return false; opt_save(); return true; }
 static int32_t now_relay()   { relay_refresh(); return relay_on ? 1 : 0; }
 static int32_t now_duty()    { return duty.percent(); }
@@ -2184,6 +2188,8 @@ static const mesh::Setting SETTINGS[] = {
     { mesh::CTRL_SET_RELAY, mesh::SET_FLAG, 1, "relay", 0, 1, set_relay,   now_relay,   "relay [on|off|auto]   (pass on frames for other nodes; auto: a repeater does, a companion does not; saved)" },
     { mesh::CTRL_SET_RXBOOST, mesh::SET_NUMBER, 1, "rxboost", 0, 2, set_rxboost, now_rxboost, nullptr },
     { mesh::CTRL_SET_DUTY, mesh::SET_NUMBER, 1, "duty", 1, 100, set_duty,    now_duty,    "duty [<1-100>]   (the most of the time the node may transmit, percent; 100 = no limit; saved)" },
+    // Since v0.28.0.
+    { mesh::CTRL_SET_AGC, mesh::SET_NUMBER, 2, "agc", 0, 600, set_agc,     now_agc,     nullptr },
 };
 static const uint8_t N_SETTINGS = sizeof(SETTINGS) / sizeof(SETTINGS[0]);
 
@@ -2411,8 +2417,9 @@ static bool node_companion() {
 static const char* agc_line(char* l, size_t cap) {
     char n[12]; if (radio.noise_dbm()) snprintf(n, sizeof(n), "%d", (int)radio.noise_dbm()); else snprintf(n, sizeof(n), "?");
     // noise: the median of the last 3.5 minutes; peak: the highest 6 s figure in them; last: the newest
+    char a[8]; if (radio.agc_reset_s()) snprintf(a, sizeof(a), "%us", (unsigned)radio.agc_reset_s()); else strcpy(a, "off");
     snprintf(l, cap, "rx noise=%s peak=%d last=%d agc=%s resets=%lu took=%lums", n, (int)radio.noise_peak_dbm(), (int)radio.noise_last_dbm(),
-             radio.agc_reset_on() ? "on" : "off", (unsigned long)radio.agc_reset_count(), (unsigned long)radio.agc_reset_ms());
+             a, (unsigned long)radio.agc_reset_count(), (unsigned long)radio.agc_reset_ms());
     return l;
 }
 
@@ -4266,11 +4273,14 @@ static void handle_command(char* line) {
                 Serial.println(l);
             }
         }
-    } else if (!strcmp(cmd, "agc")) {          // agc [on|off|reset]: receiver reset, and the noise it hears
+    } else if (!strcmp(cmd, "agc")) {          // agc [off|<seconds>|reset]: receiver reset, and the noise it hears
         char* a = strtok(nullptr, " ");
-        if (a && !strcmp(a, "on"))  radio.set_agc_reset(true);
-        if (a && !strcmp(a, "off")) radio.set_agc_reset(false);
         if (a && !strcmp(a, "reset")) { radio.agc_reset_soon(); Serial.println("agc: reset as soon as the radio is idle"); return; }
+        if (a) {
+            char* end = nullptr; const long v = !strcmp(a, "off") ? 0 : strtol(a, &end, 10);
+            if ((end && (end == a || *end)) || v < 0 || v > 65535 || !radio.set_agc_reset_s((uint16_t)v)) { Serial.println("usage: agc [off|<10-600>|reset]"); return; }
+            opt_save();
+        }
         char m[80]; Serial.println(agc_line(m, sizeof(m)));
     } else if (!strcmp(cmd, "rxboost")) {      // rxboost [on|off|default]: the radio chip's boosted receive gain
         char* a = strtok(nullptr, " ");
@@ -4353,7 +4363,7 @@ static void handle_command(char* line) {
     } else if (!strcmp(cmd, "help")) {
         Serial.println("send <id> <msg> | block/unblock <id> | info | tunnel");
         Serial.println("rf [show] | rf <freq|bw|sf|cr|power|sync|preamble> <val> | rf apply | rf revert | rf default");
-        Serial.println("agc [on|off|reset]   (receiver reset every 5 min; noise in dBm)");
+        Serial.println("agc [off|<10-600>|reset]   (set the receiver up again every so many seconds; off unless set; saved)");
         Serial.println("rxboost [on|off|default]   (the radio chip's boosted receive gain; saved)");
         for (uint8_t i = 0; i < N_SETTINGS; i++) if (SETTINGS[i].help) Serial.println(SETTINGS[i].help);
         Serial.println("cad [on|off]   (CSMA listen-before-talk; counters in `info`)");
