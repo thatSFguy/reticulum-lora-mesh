@@ -3295,7 +3295,9 @@ static void link_report_tick() {
         if (!nb->used) continue;
         mesh::RnLinkNbr e;
         memcpy(e.id, nb->id.b, 4);
-        e.q_rx = (uint8_t)(nb->q_rx > 0 ? nb->q_rx * 100 : 0);
+        // As in the beacon: faded by the beacons that did not come, so that a node out of reach
+        // does not stay at "we hear 100 %" until it is dropped from the table minutes later.
+        e.q_rx = (uint8_t)(nb->report_q() > 0 ? nb->report_q() * 100 : 0);
         e.q_tx = (uint8_t)(nb->q_tx > 0 ? nb->q_tx * 100 : 0);
         if (const AnnCache* ac = ann_cache_find(nb->id)) { e.rssi = ac->rssi; e.snr = ac->snr; e.sig = true; }
         if (e.q_rx >= 10 && e.q_tx >= 10) up = true;
