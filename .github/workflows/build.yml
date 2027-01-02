@@ -87,6 +87,18 @@ jobs:
             cp ".pio/build/$b/app.bin" "dist/$b.app.bin"
           done
 
+      # Difference files from the last releases to this build: a node that runs one of those
+      # takes a few per cent of the image over LoRa (lib/mesh/fwpatch.h). They go to the web
+      # page with the images (fw/patch/), where the senders look for them. detools is used
+      # here only; the node has its own decoder.
+      - name: Package difference files (firmware update over LoRa)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pip install detools==0.53.1
+          V=$(git describe --tags --match 'v[0-9]*' --always); V=${V#v}
+          python scripts/release_patches.py dist --this "$V"
+
       - name: Package ESP32 (parts + ESP Web Tools manifest)
         run: bash scripts/pkg_esp32_webtools.sh dist
 

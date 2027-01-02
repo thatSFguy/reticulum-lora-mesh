@@ -12,6 +12,7 @@ mkdir -p "$OUT"
 shopt -s nullglob
 n=0
 for f in "$IN"/*; do
+  [ -d "$f" ] && continue        # patch/: difference files, for the web page only
   b=$(basename "$f")
   case $b in
     version.txt) continue ;;

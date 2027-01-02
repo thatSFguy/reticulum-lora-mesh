@@ -4609,6 +4609,7 @@ static bool fwx_manifest(const uint8_t* v) {
     const bool patch = (raw & mesh::FWX_PATCH_FLAG) != 0;
     const uint32_t size = raw & ~mesh::FWX_PATCH_FLAG;
     if (size < (patch ? (uint32_t)mesh::FWX_BASE_BYTES + 8 : 1024u) || size > (uint32_t)ALN_SLOT_PAGES * FWS_PAGE) return false;
+    if (fw_trial) return false;                  // slot B still holds the image to go back to
     const bool same_hash = !memcmp(v + 4, fwx_hash, sizeof(fwx_hash));
     if (same_hash && fwx_state == mesh::FWX_STAGED) return true;          // that image is here already, however it came
     const bool same = same_hash && size == fwx.size() && patch == fwx_patch;
