@@ -51,6 +51,7 @@ enum CtrlSetKey : uint8_t {
     CTRL_SET_RELAY   = 13,  // u8 0/1: pass on frames for other nodes or not. Unset: a repeater does, a companion does not
     CTRL_SET_RXBOOST = 14,  // u8 0 = off, 1 = on, 2 = the board's default: the radio chip's boosted receive gain
     CTRL_SET_DUTY    = 15,  // u8 percent, 1..100: the most of the time the node may transmit; 100 = no limit
+    CTRL_SET_AGC     = 16,  // u16 seconds, 10..600: set the receiver up again this often; 0 = never (the default)
 };
 constexpr uint16_t CTRL_SET_VAL = 32;
 

@@ -523,7 +523,7 @@ bool RadioHal::poll() {
         noise_.add(radio_.getRSSI(false), millis());
 #endif
     }
-    if (agc_want_ || (agc_on_ && (uint32_t)(millis() - agc_ms_) >= AGC_RESET_MS)) agc_reset();
+    if (agc_want_ || (agc_s_ && (uint32_t)(millis() - agc_ms_) >= (uint32_t)agc_s_ * 1000)) agc_reset();
 
     if (!dio1_flag_) return false;
     dio1_flag_ = false;

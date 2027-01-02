@@ -180,10 +180,15 @@ public:
     int8_t   noise_dbm() const { return noise_.dbm(); }
     int8_t   noise_peak_dbm() const { return noise_.peak(); }   // the highest 6 s figure of the last 3.5 minutes
     int8_t   noise_last_dbm() const { return noise_.last(); }   // the newest 6 s figure
-    // Set the receiver up again every few minutes: its automatic gain can stick after a strong
+    // Set the receiver up again at an interval: its automatic gain can stick after a strong
     // signal and leave it nearly deaf (MeshCore's agc.reset.interval). Skipped while busy.
-    void     set_agc_reset(bool on)  { agc_on_ = on; agc_ms_ = millis(); }
-    bool     agc_reset_on() const    { return agc_on_; }
+    // Off unless set: seconds between resets, AGC_RESET_MAX_S at most; 0 = off.
+    static const uint16_t AGC_RESET_MIN_S = 10, AGC_RESET_MAX_S = 600;
+    bool     set_agc_reset_s(uint16_t s) {
+        if (s && (s < AGC_RESET_MIN_S || s > AGC_RESET_MAX_S)) return false;
+        agc_s_ = s; agc_ms_ = millis(); return true;
+    }
+    uint16_t agc_reset_s() const     { return agc_s_; }
     void     agc_reset_soon()        { agc_want_ = true; }     // as soon as the radio is idle
     // The chip's boosted receive gain (board_config.h LORA_RX_BOOST_DEFAULT). Takes effect when
     // the receiver is next set up: at begin(), or at once through agc_reset_soon().
@@ -236,8 +241,8 @@ private:
     uint32_t good_rx_ms_ = 0;        // last good frame, or last change of the correction for want of one
     float    carrier_mhz(uint32_t hz) const { return (float)((double)((int64_t)hz + trim_.hz()) / 1.0e6); }
     mesh::NoiseFloor noise_;
-    static const uint32_t AGC_RESET_MS = 300000;
-    bool     agc_on_ = true, agc_want_ = false;
+    uint16_t agc_s_ = 0;
+    bool     agc_want_ = false;
     bool     rx_boost_ = LORA_RX_BOOST_DEFAULT != 0;
     uint32_t agc_ms_ = 0, agc_count_ = 0, agc_took_ms_ = 0;
     uint32_t cad_count_ = 0, cad_in_frame_ = 0, cad_in_pre_ = 0, cad_defer_forced_ = 0;
