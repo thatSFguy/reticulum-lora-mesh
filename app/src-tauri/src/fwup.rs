@@ -7,6 +7,12 @@
 //! - `fwsend <id> <chunk> <hex>`: one 192-byte chunk; the gateway prints `ok <chunk>`, or
 //!   `busy` while it still sends the previous one.
 //!
+//! A node on a release the web page has a difference file for gets that, a few per cent of the
+//! image (`lib/mesh/fwpatch.h`): the manifest's length has its top bit set, and the chunks are
+//! taken in order only, so they go out a few at a time with a question in between. A node
+//! that cannot use it (older firmware, or not the image the file was made from) gets the
+//! whole image after all, by the second manifest signed at the start.
+//!
 //! Plain logic with no I/O, so it can be tested: the gateway loop feeds it lines and the time,
 //! and sends what `next_line` returns.
 
@@ -34,6 +40,15 @@ const SEND_WITHIN: Duration = Duration::from_secs(60);
 const LOST_ROUNDS: u32 = 3;
 /// Queries in a row that report chunks missing but none listed before giving up
 const EMPTY_LIMIT: u32 = 5;
+/// In the manifest's length: what follows is a difference file
+pub const PATCH_FLAG: u32 = 0x8000_0000;
+/// Chunks of a difference file sent before asking how far the node is: one lost on the way
+/// makes the node ignore all after it
+const PATCH_ROUND: usize = 16;
+/// The node's state for "this difference file was made from another image"
+const WRONG_BASE: u8 = 5;
+/// Answers in a row in which the node knows of no transfer before a difference file is given up
+const PATCH_IDLE: u32 = 3;
 
 /// Checks an image is an application for the update loader's layout; the error says why not
 pub fn check_image(img: &[u8]) -> Result<(), String> {
@@ -46,6 +61,21 @@ pub fn check_image(img: &[u8]) -> Result<(), String> {
         return Err("Not an image for the update loader layout (an nRF52 .app.bin)".into());
     }
     Ok(())
+}
+
+/// "0.28.0": a release, for which a difference file may exist (not "0.28.0-3-gabc1234")
+pub fn is_release(v: &str) -> bool {
+    let mut n = 0;
+    v.split('.').all(|p| { n += 1; !p.is_empty() && p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit()) }) && n == 3
+}
+
+/// Does this look like a difference file: old size, 8 bytes of hash, then a detools
+/// sequential patch packed with heatshrink (first byte 0x04)? The node checks the rest.
+pub fn check_patch(p: &[u8]) -> bool {
+    p.len() > 32 && p.len() <= MAX_IMAGE / 2 && p[12] == 0x04 && {
+        let old = u32::from_le_bytes([p[0], p[1], p[2], p[3]]) as usize;
+        (1024..=MAX_IMAGE).contains(&old)
+    }
 }
 
 /// blake2b-224 of the image, as the node checks it (monocypher `crypto_blake2b`, 28 bytes)
@@ -63,6 +93,13 @@ pub fn manifest_value(size: usize, hash: &[u8; HASH_BYTES]) -> [u8; 32] {
     let mut v = [0u8; 32];
     v[..4].copy_from_slice(&(size as u32).to_le_bytes());
     v[4..].copy_from_slice(hash);
+    v
+}
+
+/// The manifest of a difference file of `len` bytes that makes the image with this hash
+pub fn patch_manifest_value(len: usize, hash: &[u8; HASH_BYTES]) -> [u8; 32] {
+    let mut v = manifest_value(len, hash);
+    v[..4].copy_from_slice(&(len as u32 | PATCH_FLAG).to_le_bytes());
     v
 }
 
@@ -121,6 +158,8 @@ pub struct View {
     /// Bytes a second over this run, once some chunks went out
     pub rate: Option<u32>,
     pub eta_s: Option<u64>,
+    /// A difference file is being sent, not the whole image
+    pub patch: bool,
     /// From the install command on: how far the node got
     pub install: Option<install::View>,
 }
@@ -132,6 +171,8 @@ enum Step {
     Asked { at: Instant, tries: u32 },
     /// Chunks to send; `out` = the chunk sent and when, waiting for `ok`
     Send { queue: Vec<u32>, out: Option<(u32, Instant)>, retry_at: Option<Instant> },
+    /// The difference file was no use: this manifest of the whole image goes out next
+    Manifest(String),
     Done,
 }
 
@@ -148,6 +189,10 @@ pub struct Transfer {
     /// `sent` and the node's count at its last answer, and the rounds since that brought nothing
     round: Option<(u32, u32)>,
     lost: u32,
+    /// The whole image and its signed manifest line, while a difference file is tried
+    whole: Option<(Vec<u8>, String)>,
+    /// Answers in a row that showed no transfer while a difference file is tried
+    idle: u32,
     /// The version in the image, when known
     version: Option<String>,
     install: Option<Install>,
@@ -170,6 +215,7 @@ impl Transfer {
                 started_ts: ts,
                 rate: None,
                 eta_s: None,
+                patch: false,
                 install: None,
             },
             img,
@@ -182,9 +228,40 @@ impl Transfer {
             confirmed: now,
             round: None,
             lost: 0,
+            whole: None,
+            idle: 0,
             version,
             install: None,
         }
+    }
+
+    /// Send the difference file `patch` first; `img` and its manifest line `whole` are for a
+    /// node that cannot use it. The patch's own manifest is the one handed to the gateway.
+    pub fn with_patch(mut self, patch: Vec<u8>, whole: String) -> Transfer {
+        let img = std::mem::replace(&mut self.img, patch);
+        self.whole = Some((img, whole));
+        self.view.patch = true;
+        self.view.total = self.img.len().div_ceil(CHUNK) as u32;
+        self.view.text = "Manifest of the difference file sent; waiting for the node.".into();
+        self
+    }
+
+    /// Give the difference file up and send the whole image; false if there is none to fall back to
+    fn whole_image(&mut self, now: Instant) -> bool {
+        let Some((img, line)) = self.whole.take() else { return false };
+        self.img = img;
+        self.view.patch = false;
+        self.view.total = self.img.len().div_ceil(CHUNK) as u32;
+        self.view.have = 0;
+        self.view.rate = None;
+        self.view.eta_s = None;
+        self.started = now;
+        self.sent = 0;
+        self.round = None;
+        self.lost = 0;
+        self.set("starting", "The node cannot use the difference file: sending the whole image.");
+        self.step = Step::Manifest(line);
+        true
     }
 
     /// Still sending or asking: the gateway keeps its own questions off the air meanwhile
@@ -303,7 +380,17 @@ impl Transfer {
                 let t = format!("Complete, and the node checked it against the signed hash ({} min). Ready to install.", s.div_ceil(60));
                 self.set("staged", &t);
             }
+            WRONG_BASE => {
+                if !self.whole_image(now) {
+                    self.fail("The node runs another firmware than the difference file was made from. Send the whole image.");
+                }
+            }
+            4 if self.whole_image(now) => {}
             4 => self.fail("The node has a complete image with the wrong hash. Send again to start over."),
+            // an older firmware refuses the manifest of a difference file and stays idle
+            0 if self.whole.is_some() && { self.idle += 1; self.idle >= PATCH_IDLE } => {
+                self.whole_image(now);
+            }
             0 if now.duration_since(self.started) > MANIFEST_WITHIN => {
                 self.fail("The node did not take the manifest. Does it hold this controller key, and is it an nRF52 build with the update loader?")
             }
@@ -311,7 +398,11 @@ impl Transfer {
                 self.set("erasing", "The node is making room for the image…");
                 self.step = Step::Pause(now + ERASE_POLL);
             }
-            _ if q.total != self.view.total => self.fail("The node is receiving a different image. Send again to start over."),
+            _ if q.total != self.view.total => {
+                if !self.whole_image(now) {
+                    self.fail("The node is receiving a different image. Send again to start over.");
+                }
+            }
             _ => {
                 if let Some((sent, have)) = self.round {
                     if self.sent > sent {
@@ -323,7 +414,10 @@ impl Transfer {
                     return self.fail("The gateway sends, but the node receives nothing usable. If the gateway is connected over Bluetooth, use USB or update its firmware.");
                 }
                 self.view.have = q.have;
-                let queue: Vec<u32> = q.missing.iter().flat_map(|&(a, n)| a..a + n).filter(|&i| i < self.view.total).collect();
+                let mut queue: Vec<u32> = q.missing.iter().flat_map(|&(a, n)| a..a + n).filter(|&i| i < self.view.total).collect();
+                if self.view.patch {
+                    queue.truncate(PATCH_ROUND);
+                }
                 if queue.is_empty() {
                     self.empty += 1;
                     if self.empty >= EMPTY_LIMIT {
@@ -347,8 +441,13 @@ impl Transfer {
             self.fail("The gateway did not confirm sending for a minute. Unplug it, plug it in, and send again: only the missing part is sent.");
             return None;
         }
+        if let Step::Manifest(line) = &self.step {
+            let line = line.clone();
+            self.step = Step::Pause(now + ERASE_POLL);
+            return Some(line);
+        }
         match &mut self.step {
-            Step::Done => None,
+            Step::Done | Step::Manifest(_) => None,
             Step::Pause(until) => {
                 if now < *until {
                     return None;
@@ -510,6 +609,98 @@ mod tests {
         }
         assert_eq!(asked, QUERY_TRIES);
         assert_eq!(x.view.phase, "failed");
+    }
+
+    fn patch(n: usize) -> Vec<u8> {
+        let mut p = vec![0x55u8; n];
+        p[0..4].copy_from_slice(&330_000u32.to_le_bytes());
+        p[12] = 0x04;
+        p
+    }
+
+    #[test]
+    fn releases_and_patch_files() {
+        assert!(is_release("0.28.0"));
+        assert!(!is_release("0.28.0-3-gabc1234"));
+        assert!(!is_release("0.28"));
+        assert!(!is_release("v0.28.0"));
+        assert!(!is_release("../0.1"));
+        assert!(check_patch(&patch(5000)));
+        assert!(!check_patch(&patch(20)));
+        let mut bad = patch(5000);
+        bad[12] = 0x00;
+        assert!(!check_patch(&bad));
+        let v = patch_manifest_value(5000, &[7; HASH_BYTES]);
+        assert_eq!(u32::from_le_bytes([v[0], v[1], v[2], v[3]]), 5000 | PATCH_FLAG);
+        assert_eq!(v[4..], [7; HASH_BYTES]);
+    }
+
+    /// A difference file goes out 16 chunks at a time, in the node's order
+    #[test]
+    fn sends_a_patch_in_rounds() {
+        let t0 = Instant::now();
+        let mut x = Transfer::new(ID, "test".into(), None, image(CHUNK * 200), [1; HASH_BYTES], t0, 0)
+            .with_patch(patch(CHUNK * 40 + 5), "ctrlsend WHOLE".into());
+        assert!(x.view.patch);
+        assert_eq!(x.view.total, 41);
+        let mut t = t0 + Duration::from_secs(3);
+        assert_eq!(x.next_line(t).unwrap(), format!("fwquery {ID}"));
+        assert!(x.line(&format!("[fwx] {ID} state=2 have=0/41 missing=0+41"), t));
+        for i in 0..16 {
+            t += Duration::from_millis(100);
+            let l = x.next_line(t).unwrap();
+            assert!(l.starts_with(&format!("fwsend {ID} {i} ")), "{l}");
+            assert!(x.line(&format!("ok {i}"), t));
+        }
+        // then the question, not chunk 16
+        assert_eq!(x.next_line(t).unwrap(), format!("fwquery {ID}"));
+        // chunk 9 was lost on the way: the node stopped there
+        assert!(x.line(&format!("[fwx] {ID} state=2 have=9/41 missing=9+32"), t));
+        assert!(x.next_line(t).unwrap().starts_with(&format!("fwsend {ID} 9 ")));
+        assert!(x.line("ok 9", t));
+        x.stop();
+        let mut y = Transfer::new(ID, "test".into(), None, image(CHUNK * 200), [1; HASH_BYTES], t0, 0)
+            .with_patch(patch(CHUNK * 40 + 5), "ctrlsend WHOLE".into());
+        y.next_line(t);
+        assert!(y.line(&format!("[fwx] {ID} state=3 have=41/41 missing="), t));
+        assert_eq!(y.view.phase, "staged");
+    }
+
+    /// A node that cannot use the difference file gets the whole image
+    #[test]
+    fn falls_back_to_the_whole_image() {
+        let t0 = Instant::now();
+        let new = || Transfer::new(ID, "test".into(), None, image(CHUNK * 200), [1; HASH_BYTES], t0, 0)
+            .with_patch(patch(CHUNK * 40), "ctrlsend WHOLE".into());
+        // made from another image
+        let mut x = new();
+        let t = t0 + Duration::from_secs(3);
+        x.next_line(t);
+        assert!(x.line(&format!("[fwx] {ID} state=5 have=1/40 missing=1+39"), t));
+        assert!(!x.view.patch);
+        assert_eq!((x.view.total, x.view.phase.as_str()), (200, "starting"));
+        assert_eq!(x.next_line(t).unwrap(), "ctrlsend WHOLE");
+        let t = t + Duration::from_secs(3);
+        assert_eq!(x.next_line(t).unwrap(), format!("fwquery {ID}"));
+        assert!(x.line(&format!("[fwx] {ID} state=2 have=0/200 missing=0+200"), t));
+        assert!(x.next_line(t).unwrap().starts_with(&format!("fwsend {ID} 0 f0ff0320")));   // the image, not the patch
+        // an older firmware: it never takes the manifest
+        let mut y = new();
+        let mut t = t0;
+        for _ in 0..3 {
+            t += Duration::from_secs(3);
+            assert_eq!(y.next_line(t).unwrap(), format!("fwquery {ID}"));
+            assert!(y.view.patch);
+            assert!(y.line(&format!("[fwx] {ID} state=0 have=0/0 missing="), t));
+        }
+        assert!(!y.view.patch);
+        assert_eq!(y.next_line(t).unwrap(), "ctrlsend WHOLE");
+        // without a patch nothing changes: state 5 cannot come, and idle waits two minutes
+        let mut z = Transfer::new(ID, "test".into(), None, image(2000), [1; HASH_BYTES], t0, 0);
+        let t = t0 + Duration::from_secs(3);
+        z.next_line(t);
+        assert!(z.line(&format!("[fwx] {ID} state=5 have=0/11 missing="), t));
+        assert_eq!(z.view.phase, "failed");
     }
 
     #[test]

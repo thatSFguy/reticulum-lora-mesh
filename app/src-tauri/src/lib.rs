@@ -634,19 +634,21 @@ async fn fw_start(
     file: Option<String>,
     label: String,
 ) -> Result<(), String> {
-    {
+    // what the node runs now, when it is a release: there may be a difference file from it
+    let runs = {
         let gw = state.gw.lock().unwrap();
         let g = gw.as_ref().ok_or("The gateway is not connected")?;
         let v = g.check(&id)?;
         if v.is_gateway {
             return Err("This node is the gateway: update it over USB (Nearby nodes, Install firmware)".into());
         }
-    }
+        v.status.and_then(|s| s.fw).filter(|f| fwup::is_release(f))
+    };
     // the version is read with the image, and believed only if it is in it
-    let (img, version) = match (file, board) {
+    let (img, version, patch) = match (file, board) {
         (Some(b64), _) => {
             use base64::Engine;
-            base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| "The file could not be read").map(|i| (i, None))?
+            base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| "The file could not be read").map(|i| (i, None, None))?
         }
         (None, Some(b)) => {
             if !b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
@@ -656,7 +658,11 @@ async fn fw_start(
                 let img = fw_get(&format!("{b}.app.bin"), fwup::MAX_IMAGE as u64 + 1)?;
                 let v = fw_get("version.txt", 200).map(|v| String::from_utf8_lossy(&v).trim().to_string()).ok();
                 let v = v.filter(|v| install::image_has(&img, v));
-                Ok::<_, String>((img, v))
+                // none for this pair is the usual case: then the whole image goes
+                let patch = runs
+                    .and_then(|r| fw_get(&format!("patch/{b}-from-{r}.patch"), fwup::MAX_IMAGE as u64 / 2).ok())
+                    .filter(|p| fwup::check_patch(p));
+                Ok::<_, String>((img, v, patch))
             })
             .await
             .map_err(err)??
@@ -670,15 +676,35 @@ async fn fw_start(
     let g = gw.as_ref().ok_or("The gateway is not connected")?;
     g.check(&id)?;
     let target = sign::parse_id(&id)?;
-    let shown = format!("{label}, {} KB", img.len().div_ceil(1024));
-    let (line, counter) = {
+    let shown = match &patch {
+        Some(p) => format!("{label}, difference file of {} KB", p.len().div_ceil(1024)),
+        None => format!("{label}, {} KB", img.len().div_ceil(1024)),
+    };
+    // With a difference file: its manifest first, and the whole image's signed now for a
+    // node that cannot use it (the later counter, so it is still good then)
+    let (line, counter, whole) = {
         let mut ks = state.ks.lock().unwrap();
         let ks = ks.as_mut().ok_or("Load the controller key first")?;
-        let counter = ks.next()?;
-        (sign::ctrlsend(&sign::set(&target, sign::SET_FW, fwup::manifest_value(img.len(), &hash), counter, ks.key())), counter)
+        let mut signed = |v: [u8; 32]| -> Result<(String, u32), String> {
+            let counter = ks.next()?;
+            Ok((sign::ctrlsend(&sign::set(&target, sign::SET_FW, v, counter, ks.key())), counter))
+        };
+        match &patch {
+            Some(p) => {
+                let (line, counter) = signed(fwup::patch_manifest_value(p.len(), &hash))?;
+                (line, counter, Some(signed(fwup::manifest_value(img.len(), &hash))?.0))
+            }
+            None => {
+                let (line, counter) = signed(fwup::manifest_value(img.len(), &hash))?;
+                (line, counter, None)
+            }
+        }
     };
     let row = db::add_command(&state.db.lock().unwrap(), gateway::now(), &id, "Firmware image", &shown, counter)?;
-    let t = fwup::Transfer::new(&id, label, version, img, hash, std::time::Instant::now(), gateway::now());
+    let mut t = fwup::Transfer::new(&id, label, version, img, hash, std::time::Instant::now(), gateway::now());
+    if let (Some(p), Some(w)) = (patch, whole) {
+        t = t.with_patch(p, w);
+    }
     g.fw_begin(t, line, pending("Firmware image", &shown, sign::CMD_SET, counter, None, false, row))?;
     let _ = app.emit("gateway", g.snapshot());
     Ok(())
