@@ -201,8 +201,28 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0      # the step below asks whether one commit comes before another
+
+      # Two merges close together are two runs, and the older one can finish last. It must not
+      # put its build back over the newer one: the page would go back a version, and the list
+      # of kept builds with it. The page says which commit it was built from (fw/version.txt).
+      - name: Only a build newer than the page's is published
+        id: newest
+        run: |
+          live=$(curl -fsS "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/fw/version.txt" || true)
+          ref=$(printf '%s' "$live" | sed -n 's/.*-g\([0-9a-f]\{7,\}\)$/\1/p')
+          if [ -z "$ref" ] && [ -n "$live" ]; then ref="v$live"; fi
+          go=1
+          if [ -n "$ref" ] && git cat-file -e "$ref^{commit}" 2>/dev/null; then
+            at=$(git rev-parse "$ref^{commit}")
+            if [ "$at" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$GITHUB_SHA" "$at"; then go=; fi
+          fi
+          echo "page: ${live:-nothing}; this build: $GITHUB_SHA; publish: ${go:-no, the page is newer}"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
 
       - name: Stage firmware into web/fw/
+        if: steps.newest.outputs.go == '1'
         uses: actions/download-artifact@v4
         with:
           name: firmware-uf2
@@ -212,9 +232,11 @@ jobs:
       # of its last builds and a patch from each to this one. They come from the page as it is
       # live now. detools is used here only; the node has its own decoder.
       - uses: actions/setup-python@v5
+        if: steps.newest.outputs.go == '1'
         with:
           python-version: '3.11'
       - name: Keep the last builds and make difference files from them
+        if: steps.newest.outputs.go == '1'
         run: |
           pip install detools==0.53.1
           python scripts/page_patches.py web/fw "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/fw/"
@@ -222,15 +244,20 @@ jobs:
       # Desktop app 0.1.3 and older ask for agn-<board>.app.bin. Keep those names until
       # nobody runs such a version any more.
       - name: Old file names for older desktop apps
+        if: steps.newest.outputs.go == '1'
         run: for f in web/fw/*.app.bin; do cp "$f" "web/fw/agn-$(basename "$f")"; done
 
       - uses: actions/configure-pages@v5
+        if: steps.newest.outputs.go == '1'
       - uses: actions/upload-pages-artifact@v3
+        if: steps.newest.outputs.go == '1'
         with:
           path: web            # site root = web/, so index.html (the landing) is at the root and ./fw/ is same-origin
       # The deploy step looks the artifact up by name; asked within a second or two of the
       # upload it sometimes is not listed yet and the job fails ("No artifacts named github-pages").
       - name: Let the artifact become visible
+        if: steps.newest.outputs.go == '1'
         run: sleep 20
       - id: deploy
+        if: steps.newest.outputs.go == '1'
         uses: actions/deploy-pages@v4
