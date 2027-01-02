@@ -1,5 +1,14 @@
 [
   {
+    "v": "0.27.3",
+    "date": "2027-01-01",
+    "items": [
+      "Routing fix: a node that moved out of reach of another node, while that node still heard its beacons one way, could stay unreachable from it even with a working route through repeaters. The working route was refused as old news. It is now taken.",
+      "Update the nodes that stay in place first: repeaters and house nodes. Nothing changes on the radio, and it mixes with 0.27.0 to 0.27.2.",
+      "Checked in the routing tests, and run on three boards through two repeaters. The fault itself showed once on hardware before the fix and did not show again in the run after it."
+    ]
+  },
+  {
     "v": "0.27.2",
     "date": "2027-01-01",
     "items": [
