@@ -3048,14 +3048,16 @@ static void on_rx(const uint8_t* buf, uint16_t len, float rssi, float snr) {
                  (unsigned)len);
     }
 
-    // Float fields printed via Print::print(float, digits) to dodge newlib-nano's
-    // missing %f in snprintf.
+    // The fractions by integer arithmetic: printing a float pulls in several kB of the C
+    // library (and newlib-nano's snprintf has no %f).
+    const int r10 = (int)(rssi * 10 + (rssi < 0 ? -0.5f : 0.5f)), s10 = (int)(snr * 10 + (snr < 0 ? -0.5f : 0.5f));
+    const int q100 = (int)(q * 100 + 0.5f);
+    char fx[56];
+    snprintf(fx, sizeof(fx), "%s%d.%d dBm  snr=%s%d.%d dB  q=%d.%02d",
+             r10 < 0 ? "-" : "", abs(r10) / 10, abs(r10) % 10, s10 < 0 ? "-" : "", abs(s10) / 10, abs(s10) % 10,
+             q100 / 100, q100 % 100);
     Serial.print(line);
-    Serial.print(rssi, 1);
-    Serial.print(" dBm  snr=");
-    Serial.print(snr, 1);
-    Serial.print(" dB  q=");
-    Serial.print(q, 2);
+    Serial.print(fx);
     Serial.print("  neighbors=");
     Serial.print(router ? router->neighbors().count() : 0);
     Serial.print("  routes=");
@@ -3818,6 +3820,7 @@ static void handle_command(char* line) {
         Serial.println(l);
     } else if (!strcmp(cmd, "info")) {
         print_info();
+#ifdef AGN_EVLOG     // the first fragment test rig: a blob loaded by hand and sent in fragments
     } else if (!strcmp(cmd, "sbegin")) {            // start loading a blob to send
         char* lenS = strtok(nullptr, " ");
         char* crcS = strtok(nullptr, " ");
@@ -3856,6 +3859,7 @@ static void handle_command(char* line) {
             hexline[m * 2] = 0; Serial.println(hexline);
         }
         Serial.println("[ENDDUMP]");
+#endif
     } else if (!strcmp(cmd, "tunnel")) {
         tunnel_mode = true;     // serial becomes a binary HDLC pipe for a host bridge
         Serial.println("tunnel on");
@@ -3888,6 +3892,7 @@ static void handle_command(char* line) {
         if (ble_wanted) ble_start_adv();        // re-apply for the next pairing
         cfg_save();                             // persist the new PIN across reboots
         char m[40]; snprintf(m, sizeof(m), "BLE PIN=%s (saved)", ble_pin); Serial.println(m);
+#ifdef AGN_EVLOG     // found the notify back-pressure fault (0.17.0); scripts/pair_bench.py needs a bench build
     } else if (!strcmp(cmd, "bletest")) {    // bletest <size> [count] — notify-hop soak, zero RF
         // Emits seq-numbered tunnel frames straight down the node->client notify path
         // (BR-11 test hook): a laptop harness or the webclient measures loss/truncation
@@ -3918,6 +3923,7 @@ static void handle_command(char* line) {
                  (unsigned)cnt, (unsigned)sz, (unsigned long)(millis() - t0),
                  (unsigned long)(ble_tx_qfull - q0), (unsigned long)(ble_tx_drops - d0));
         Serial.println(r);
+#endif
 #endif
     } else if (!strcmp(cmd, "trace")) {        // trace [on|off] — beacon RX/TX console lines
         char* a = strtok(nullptr, " ");
@@ -3955,19 +3961,6 @@ static void handle_command(char* line) {
         char t[mesh::CELL_TEXT + 1], l[48];
         snprintf(l, sizeof(l), "loc %s", my_cell ? mesh::cell_text(my_cell, t) : "off");
         Serial.println(l);
-#if defined(NRF52_SERIES) && defined(LED_BUILTIN)
-    } else if (!strcmp(cmd, "led")) {          // what is driving the LED pin: latch changes over 1.5 s, PWM, pin mode
-        uint32_t pin = g_ADigitalPinMap[LED_BUILTIN];
-        NRF_GPIO_Type* port = pin < 32 ? NRF_P0 : NRF_P1; uint32_t bit = 1UL << (pin & 31);
-        uint32_t changes = 0, last = port->OUT & bit, t0 = millis();
-        while (millis() - t0 < 1500) { uint32_t now = port->OUT & bit; if (now != last) { changes++; last = now; } delay(1); }
-        char l[140];
-        snprintf(l, sizeof(l), "led gpio=%lu latch_changes=%lu out=%u dir=%u pwm0_en=%lu pwm0_psel0=%08lX pwm1_en=%lu pwm2_en=%lu",
-                 (unsigned long)pin, (unsigned long)changes, (port->OUT & bit) ? 1 : 0, (port->DIR & bit) ? 1 : 0,
-                 (unsigned long)NRF_PWM0->ENABLE, (unsigned long)NRF_PWM0->PSEL.OUT[0],
-                 (unsigned long)NRF_PWM1->ENABLE, (unsigned long)NRF_PWM2->ENABLE);
-        Serial.println(l);
-#endif
     } else if (!strcmp(cmd, "fwsend")) {       // fwsend <node id> <chunk> <hex>: one chunk of an image to a node
         char* a = strtok(nullptr, " "); char* c = strtok(nullptr, " "); char* h = strtok(nullptr, " ");
         static uint8_t d[mesh::FWX_CHUNK]; uint8_t m[3 + mesh::FWX_CHUNK];
@@ -4358,7 +4351,7 @@ static void handle_command(char* line) {
     } else if (!strcmp(cmd, "dirdump")) {
         loc_dirdump(&Serial);
     } else if (!strcmp(cmd, "help")) {
-        Serial.println("send <id> <msg> | block/unblock <id> | info | sbegin <len> <crc> | sdata <hex> | xfer <id> | dump | tunnel");
+        Serial.println("send <id> <msg> | block/unblock <id> | info | tunnel");
         Serial.println("rf [show] | rf <freq|bw|sf|cr|power|sync|preamble> <val> | rf apply | rf revert | rf default");
         Serial.println("agc [on|off|reset]   (receiver reset every 5 min; noise in dBm)");
         Serial.println("rxboost [on|off|default]   (the radio chip's boosted receive gain; saved)");
@@ -4367,7 +4360,7 @@ static void handle_command(char* line) {
         Serial.println("off   (switch the node off; its button, a reset or new power starts it again. Holding the button 5 s does the same)");
         Serial.println("register <idhex> | resolve <idhex> | dirdump | nbrdump | batt [cal <mV>] | net [beacon <s>|auto] | loc [<cell>|off] | trace [on|off] | status <id> | ping [<id>] | battdump | kiss [<id>|off] | pub | anndump | ctrlkey [<64hex>|clear] | ctrlsend <hex>");
 #ifdef AGN_BLE
-        Serial.println("ble [on|off|unbond] | blepin [random|<6 digits>] | bletest <size> [count]");
+        Serial.println("ble [on|off|unbond] | blepin [random|<6 digits>]");
 #endif
     } else if (const mesh::Setting* st = mesh::setting_by_name(SETTINGS, N_SETTINGS, cmd)) {
         // A setting with no command of its own above: `<name>` shows it, `<name> <value>` sets it,

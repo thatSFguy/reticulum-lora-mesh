@@ -15,6 +15,10 @@ static void test_frequency() {
     TEST_ASSERT_EQUAL_UINT32(906625000, rf_freq_hz("906.625"));
     TEST_ASSERT_EQUAL_UINT32(869525000, rf_freq_hz("869.525"));
     TEST_ASSERT_EQUAL_UINT32(2400000000u, rf_freq_hz("2400"));
+    TEST_ASSERT_EQUAL_UINT32(433175000, rf_freq_hz(" 433.175"));
+    TEST_ASSERT_EQUAL_UINT32(906625000, rf_freq_hz("906.6250000000001"));   // more digits than matter
+    TEST_ASSERT_EQUAL_UINT32(915000000, rf_freq_hz("915."));
+    TEST_ASSERT_EQUAL_UINT32(906625001, rf_freq_hz("906625000.6"));
 }
 // The badge report: `rf bw 250000` became 250000000.
 static void test_bandwidth() {
@@ -28,7 +32,7 @@ static void test_bandwidth() {
     TEST_ASSERT_EQUAL_UINT32(500000, rf_bw_hz("500"));
 }
 static void test_nonsense() {
-    const char* bad[] = {"", "abc", "-5", "0", "nan", "1e99"};
+    const char* bad[] = {"", "abc", "-5", "0", "nan", "1e99", ".", "1.2.3", "906,625", "99999999999", "4000000000", "12x"};
     for (const char* t : bad) {
         TEST_ASSERT_EQUAL_UINT32(0, rf_freq_hz(t));
         TEST_ASSERT_EQUAL_UINT32(0, rf_bw_hz(t));

@@ -17,21 +17,21 @@ numbers here (+10%) to arm the check for that board.
 
 | env | flash budget (bytes) | RAM budget (bytes) | baseline flash | baseline RAM | baseline version |
 |---|---|---|---|---|---|
-| `rak-4631-nrf52840` | 372736 | 94208 | 290084 | 67020 | v0.15.0 |
-| `seeed-xiaowio-nrf52840` | 369664 | 95232 | 290556 | 67140 | v0.15.0 |
-| `generic-promicro-nrf52840` | 372736 | 95232 | 290244 | 67140 | v0.15.0 |
-| `seeed-wiotrackerl1-nrf52840` | 382976 | 95232 | 347964 | 86276 | 0.18.0-85-gdc3efa7 |
-| `seeed-solar-nrf52840` | 370688 | 93184 | 336252 | 84532 | v0.18.0+ (2026-12-21) |
-| `heltec-t114-nrf52840` | 381952 | 98304 | 335616 | 84428 | v0.18.0+ (2026-12-21) |
-| `rak-3401-nrf52840` | 370688 | 93184 | 336524 | 84428 | v0.18.0+ (2026-12-21) |
-| `seeed-t1000e-nrf52840` | TBD | TBD | — | — | — |
-| `heltec-v4-esp32s3` | 757760 | 109568 | 428945 | 68000 | v0.15.0 |
-| `heltec-v3-esp32s3` | 811008 | 111616 | 736425 | 101260 | v0.18.0+ (2026-12-21) |
-| `seeed-xiaowio-esp32s3` | 720896 | 108544 | 432617 | 68268 | v0.15.0 |
-| `bq-stationg2-esp32s3` | 811008 | 111616 | 733673 | 106140 | v0.24.2+ (2026-12-29) |
-| `lilygo-tlorav21-esp32` | 912384 | 116736 | 829169 | 105008 | v0.18.0-73 |
-| `lilygo-tdeck-esp32s3` | 821248 | 166912 | 746517 | 150872 | v0.21.0+ (2026-12-26) |
-| `why-2025badge-esp32c6` | 963584 | 102400 | 875915 | 92680 | v0.20.0+ (2026-12-24) |
+| `rak-4631-nrf52840` | 358400 | 94208 | 325356 | 88276 | v0.28.0 (2027-01-02) |
+| `seeed-xiaowio-nrf52840` | 358400 | 95232 | 325044 | 88396 | v0.28.0 (2027-01-02) |
+| `generic-promicro-nrf52840` | 358400 | 95232 | 325656 | 88396 | v0.28.0 (2027-01-02) |
+| `seeed-wiotrackerl1-nrf52840` | 372736 | 95232 | 338668 | 90140 | v0.28.0 (2027-01-02) |
+| `seeed-solar-nrf52840` | 358400 | 93184 | 325564 | 88372 | v0.28.0 (2027-01-02) |
+| `heltec-t114-nrf52840` | 370688 | 98304 | 336480 | 93268 | v0.28.0 (2027-01-02) |
+| `rak-3401-nrf52840` | 358400 | 93184 | 325532 | 88276 | v0.28.0 (2027-01-02) |
+| `seeed-t1000e-nrf52840` | 352256 | 97280 | 319820 | 88196 | v0.28.0 (2027-01-02) |
+| `heltec-v4-esp32s3` | 757760 | 109568 | 727513 | 108440 | v0.28.0 (2027-01-02) |
+| `heltec-v3-esp32s3` | 811008 | 111616 | 741653 | 108640 | v0.28.0 (2027-01-02) |
+| `seeed-xiaowio-esp32s3` | 720896 | 108544 | 693977 | 106680 | v0.28.0 (2027-01-02) |
+| `bq-stationg2-esp32s3` | 799744 | 111616 | 726825 | 108504 | v0.28.0 (2027-01-02) |
+| `lilygo-tlorav21-esp32` | 912384 | 116736 | 841609 | 115464 | v0.28.0 (2027-01-02) |
+| `lilygo-tdeck-esp32s3` | 821248 | 166912 | 767497 | 159444 | v0.28.0 (2027-01-02) |
+| `why-2025badge-esp32c6` | 963584 | 102400 | 878299 | 100112 | v0.28.0 (2027-01-02) |
 
 Baselines were captured from the `main` CI build of v0.15.0
 (commit `0fa0a37`, run 28237078384, 2026-06-26).
@@ -208,3 +208,11 @@ Baselines were captured from the `main` CI build of v0.15.0
   (368640 -> 372736), baselines unchanged. The link report fades a neighbour whose beacons
   stopped (32 bytes); the Pro Micro was 12 bytes under before and is 20 over with it, the RAK
   256 under. The update slot is 393216 bytes.
+- 2027-01: size clean-up, and every baseline taken again. Out of every image: the float parser and
+  float printf of the C library (5.5 kB on the Pro Micro), BLAKE2b's rounds written out twelve
+  times (22 kB, `-DBLAKE2_NO_UNROLLING`), and on the nRF52 boards the USB device classes nobody
+  uses (13.7 kB of flash and 3.4 kB of RAM); a dead console command and two bench commands moved to
+  bench builds (1.8 kB). The Pro Micro went from 368660 to 325656 bytes. Budgets had been raised
+  five times in the days before, board by board; they are back to the rule above (baseline + 10 %)
+  on the new baselines, or stay where they were if that is lower, and `seeed-t1000e-nrf52840` has one now.
+

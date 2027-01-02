@@ -18,7 +18,8 @@
 #                               The receiving node must have no BLE client attached (with a
 #                               host attached the payload tunnels to it instead of printing).
 #   bletest <a|b> --size B --count N
-#                               drive the fw's `bletest` on that node while YOUR webclient /
+#                               drive the fw's `bletest` on that node (bench builds only:
+#                               -DAGN_EVLOG) while YOUR webclient /
 #                               phone is BLE-connected to it: floods seq-numbered frames down
 #                               the notify hop with zero RF, then reports the node's own
 #                               qfull/drops line. The browser side shows what arrived.
