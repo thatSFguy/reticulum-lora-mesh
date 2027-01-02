@@ -71,11 +71,35 @@ void test_status_roundtrip() {
     TEST_ASSERT_EQUAL(0, fwx_build_status(s, out, 20));
 }
 
+// A difference file: each chunk only after all before it.
+static void test_in_order() {
+    FwxRx rx; TEST_ASSERT(rx.begin(3 * FWX_CHUNK + 10, true));
+    TEST_ASSERT(rx.in_order());
+    TEST_ASSERT_EQUAL(4, rx.total());
+    TEST_ASSERT_FALSE(rx.wants(1, FWX_CHUNK));            // not yet
+    TEST_ASSERT_FALSE(rx.wants(0, 10));                   // wrong length
+    TEST_ASSERT(rx.wants(0, FWX_CHUNK)); rx.mark(0);
+    TEST_ASSERT_FALSE(rx.wants(0, FWX_CHUNK));            // a repeat
+    TEST_ASSERT_FALSE(rx.wants(2, FWX_CHUNK));            // one was lost on the way
+    FwxRange r[FWX_MAX_RANGES];
+    TEST_ASSERT_EQUAL(1, rx.missing(r, FWX_MAX_RANGES));
+    TEST_ASSERT_EQUAL(1, r[0].start); TEST_ASSERT_EQUAL(3, r[0].count);
+    TEST_ASSERT(rx.wants(1, FWX_CHUNK)); rx.mark(1);
+    TEST_ASSERT(rx.wants(2, FWX_CHUNK)); rx.mark(2);
+    TEST_ASSERT_FALSE(rx.wants(3, FWX_CHUNK));            // the last one is short
+    TEST_ASSERT(rx.wants(3, 10)); rx.mark(3);
+    TEST_ASSERT(rx.complete());
+    rx.begin(3 * FWX_CHUNK);                              // a full image next: any order again
+    TEST_ASSERT_FALSE(rx.in_order());
+    TEST_ASSERT(rx.wants(2, FWX_CHUNK));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_data_roundtrip);
     RUN_TEST(test_receiver_tracks_chunks_and_last_length);
     RUN_TEST(test_missing_ranges);
     RUN_TEST(test_status_roundtrip);
+    RUN_TEST(test_in_order);
     return UNITY_END();
 }

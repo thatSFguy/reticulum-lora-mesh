@@ -26,7 +26,16 @@ enum FwxState : uint8_t {
     FWX_RECEIVING = 2,
     FWX_STAGED = 3,      // complete and the hash matches: ready to install
     FWX_BAD = 4,         // complete but the hash does not match
+    FWX_WRONG_BASE = 5,  // a difference file for another image than the one this node runs
 };
+
+// A difference file (fwpatch.h) in place of the image: the manifest's length has this bit
+// set and counts the bytes sent, its hash is still that of the new image. What is sent is
+// [size of the old image u32][first FWX_BASE_HASH bytes of its blake2b-224][the patch]; the
+// node applies it as it arrives, so its chunks are taken in order only.
+constexpr uint32_t FWX_PATCH_FLAG  = 0x80000000UL;
+constexpr uint8_t  FWX_BASE_HASH   = 8;
+constexpr uint8_t  FWX_BASE_BYTES  = 4 + FWX_BASE_HASH;
 
 struct FwxRange { uint16_t start, count; };
 struct FwxStatus {
@@ -69,14 +78,16 @@ inline bool fwx_parse_status(const uint8_t* m, uint16_t len, FwxStatus* s) {
 // Which chunks of one image have arrived.
 class FwxRx {
 public:
-    void clear() { size_ = 0; total_ = 0; have_ = 0; memset(bits_, 0, sizeof(bits_)); }
-    // Start an image of `size` bytes. False if it cannot fit.
-    bool begin(uint32_t size) {
+    void clear() { size_ = 0; total_ = 0; have_ = 0; in_order_ = false; memset(bits_, 0, sizeof(bits_)); }
+    // Start an image of `size` bytes. False if it cannot fit. `in_order`: each chunk only
+    // after all before it (a difference file).
+    bool begin(uint32_t size, bool in_order = false) {
         clear();
         if (size == 0 || size > FWX_MAX_IMAGE) return false;
-        size_ = size; total_ = (uint16_t)((size + FWX_CHUNK - 1) / FWX_CHUNK);
+        size_ = size; total_ = (uint16_t)((size + FWX_CHUNK - 1) / FWX_CHUNK); in_order_ = in_order;
         return true;
     }
+    bool in_order() const { return in_order_; }
     uint32_t size()  const { return size_; }
     uint16_t total() const { return total_; }
     uint16_t have()  const { return have_; }
@@ -90,7 +101,9 @@ public:
     }
     // A DATA message arrived. True if it is a new chunk of the right length: write it,
     // then call mark(). A chunk is taken once; a repeat or a wrong length is ignored.
-    bool wants(uint16_t idx, uint16_t n) const { return idx < total_ && !has(idx) && n == chunk_len(idx); }
+    bool wants(uint16_t idx, uint16_t n) const {
+        return idx < total_ && !has(idx) && n == chunk_len(idx) && (!in_order_ || idx == have_);
+    }
     void mark(uint16_t idx) {
         if (idx < total_ && !has(idx)) { bits_[idx >> 3] |= (uint8_t)(1u << (idx & 7)); have_++; }
     }
@@ -110,6 +123,7 @@ public:
 private:
     uint32_t size_ = 0;
     uint16_t total_ = 0, have_ = 0;
+    bool     in_order_ = false;
     uint8_t  bits_[FWX_MAX_CHUNKS / 8] = {};
 };
 
