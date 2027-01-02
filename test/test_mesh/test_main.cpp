@@ -708,6 +708,40 @@ static void test_parked_node_that_hears_only_the_repeater() {
     TEST_ASSERT_TRUE(air.message(NA, NC));
 }
 
+// Seen on the bench, 2027-01-01: a node moved out of reach of the house, and only a far repeater
+// hears and is heard by it. The house still hears its beacons (one way), two hops from that
+// repeater. Its own beacons always carry its newest count, and what comes round through two
+// relays is always a count behind, so the house kept the dead direct link and refused the
+// working route for good.
+static void test_moved_node_reached_through_two_relays() {
+    const node_id_t NM = NA, NFAR = NB, NHOME = NC, NDESK = ND;
+    Router M(NM), Far(NFAR), Home(NHOME), Desk(NDESK);
+    Air air; air.nodes = {&M, &Far, &Home, &Desk};
+    bool away = false;
+    air.q = [&](node_id_t f, node_id_t t) -> float {
+        if ((f == NDESK && t == NFAR) || (f == NFAR && t == NDESK)) return 0.0f;   // the desk never reaches the far repeater
+        if (away && t == NM && f != NFAR) return 0.0f;                             // the moved node hears the far repeater only
+        return 0.9f;
+    };
+    air.run(8);
+    TEST_ASSERT_TRUE(air.message(NDESK, NM));
+    away = true;
+    air.run(8);                                           // six minutes
+    TEST_ASSERT_TRUE_MESSAGE(NHOME == Desk.next_hop(NM), "the desk must go through the house repeater");
+    TEST_ASSERT_TRUE_MESSAGE(NFAR == Home.next_hop(NM), "the house repeater must go through the far one");
+    TEST_ASSERT_TRUE(NFAR == M.next_hop(NDESK));
+    air.lost = 0;
+    for (int i = 0; i < 6; i++) {
+        TEST_ASSERT_TRUE_MESSAGE(i % 2 ? air.message(NM, NDESK) : air.message(NDESK, NM), "message or receipt lost");
+        air.run(1);
+    }
+    TEST_ASSERT_EQUAL_INT(0, air.lost);
+    TEST_ASSERT_TRUE(NHOME == Desk.next_hop(NM));         // and it stays there
+    away = false; air.run(8);                             // back at the house: direct again
+    TEST_ASSERT_TRUE(NM == Desk.next_hop(NM));
+    TEST_ASSERT_TRUE(air.message(NDESK, NM));
+}
+
 // The same with no traffic at all while parked: after four minutes the first message goes
 // through the repeater without a single lost frame.
 static void test_parked_node_idle_then_message() {
@@ -771,7 +805,11 @@ static void test_count_wraps() {
     TEST_ASSERT_TRUE(t.find(NX)->has_alt());
     t.withdraw(NX, NB);
     TEST_ASSERT_TRUE(NC == t.next_hop(NX));
-    t.offer(NX, NB, 3.0f, 3, 3000, 65534, 2.0f);                 // the old count is old now
+    t.offer(NX, NB, 4.5f, 3, 3000, 65534, 3.5f);                 // the old count is old now, and no nearer than we were
+    TEST_ASSERT_FALSE(t.find(NX)->has_alt());
+    t.offer(NX, NB, 12.0f, 3, 4000, 65534, 2.0f);                // nearer than we were at that count: not our own word
+    TEST_ASSERT_TRUE(t.find(NX)->has_alt());
+    t.offer(NX, NB, 12.0f, 3, 5000, 65527, 0.5f);                // from before what we remember
     TEST_ASSERT_FALSE(t.find(NX)->has_alt());
 }
 
@@ -889,6 +927,7 @@ int main(int, char**) {
     RUN_TEST(test_report_falls_when_beacons_stop);
     RUN_TEST(test_parked_node_that_hears_only_the_repeater);
     RUN_TEST(test_parked_node_idle_then_message);
+    RUN_TEST(test_moved_node_reached_through_two_relays);
     RUN_TEST(test_switched_off_node_is_forgotten);
     RUN_TEST(test_node_that_moves_away_is_found_again);
     RUN_TEST(test_old_news_is_refused);

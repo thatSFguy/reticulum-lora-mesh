@@ -48,12 +48,42 @@ static bool newer(uint16_t a, uint16_t b) { return (int16_t)(a - b) > 0; }
 static bool feasible(uint16_t fd_seq, float fd_cost, uint16_t seq, float adv) {
     return newer(seq, fd_seq) || (seq == fd_seq && adv < fd_cost - EPS);
 }
+static uint16_t fd_pack(float cost) {
+    const float v = cost * FD_SCALE;
+    return v >= 65534.0f ? (uint16_t)65534 : (uint16_t)v;      // rounded down: never more lenient
+}
+// The same against a route, which also remembers the counts just before its newest. A count
+// that passed while we held the route cannot be our own word; one from before what we
+// remember, or from before we had the route, is refused.
+static bool feasible(const Route& r, uint16_t seq, float adv) {
+    if (feasible(r.fd_seq, r.fd_cost, seq, adv)) return true;
+    const uint16_t back = (uint16_t)(r.fd_seq - seq);
+    if (back == 0 || back > FD_OLD || r.fd_cost >= COST_INF) return false;
+    const uint16_t held = r.fd_old[back - 1];
+    return held == FD_NEVER || adv * FD_SCALE < (float)held - EPS;
+}
 
 void RoutingTable::drop_alt(Route& r) { r.alt_hop = node_id_t{}; r.alt_cost = COST_INF; }
 
 void RoutingTable::fd_note(Route& r) {
-    if (newer(r.seq, r.fd_seq) || r.fd_cost >= COST_INF) { r.fd_seq = r.seq; r.fd_cost = r.cost; }
-    else if (r.seq == r.fd_seq && r.cost < r.fd_cost) r.fd_cost = r.cost;
+    if (r.fd_cost >= COST_INF) {                         // the first route to it
+        for (uint8_t i = 0; i < FD_OLD; i++) r.fd_old[i] = 0;
+        r.fd_seq = r.seq; r.fd_cost = r.cost;
+    } else if (newer(r.seq, r.fd_seq)) {
+        // Move what we remember along by the counts that passed; the ones in between we never held.
+        const uint16_t step = (uint16_t)(r.seq - r.fd_seq);
+        for (int i = FD_OLD - 1; i >= 0; i--) {
+            const int from = i - (int)step;
+            r.fd_old[i] = from >= 0 ? r.fd_old[from] : (from == -1 ? fd_pack(r.fd_cost) : FD_NEVER);
+        }
+        r.fd_seq = r.seq; r.fd_cost = r.cost;
+    } else if (r.seq == r.fd_seq) {
+        if (r.cost < r.fd_cost) r.fd_cost = r.cost;
+    } else {
+        // A route at an earlier count is in use now: what we hold at that count got nearer.
+        const uint16_t back = (uint16_t)(r.fd_seq - r.seq);
+        if (back <= FD_OLD && fd_pack(r.cost) < r.fd_old[back - 1]) r.fd_old[back - 1] = fd_pack(r.cost);
+    }
 }
 
 Gone* RoutingTable::gone_for(node_id_t dst) {
@@ -88,7 +118,7 @@ float RoutingTable::lost_cost(node_id_t dst) const {
 // whose neighbour hears the destination itself (two hops): when `fallback` allows.
 static bool alt_ok(const Route& r, bool fallback) {
     if (!r.has_alt()) return false;
-    if (r.alt_hop == r.dst || feasible(r.fd_seq, r.fd_cost, r.alt_seq, r.alt_adv)) return true;
+    if (r.alt_hop == r.dst || feasible(r, r.alt_seq, r.alt_adv)) return true;
     return fallback && r.alt_hops == 2;
 }
 
@@ -150,7 +180,7 @@ bool RoutingTable::offer(node_id_t dst, node_id_t next_hop, float cost,
     // The neighbour hears the destination itself (it says one hop), so its route does not come
     // back through us as long as that holds.
     const bool near = hops == 2;
-    const bool ok = direct || feasible(r->fd_seq, r->fd_cost, seq, adv);
+    const bool ok = direct || feasible(*r, seq, adv);
 
     if (r->next_hop == next_hop) {
         // A route taken as a fallback stands only while one of the two holds: after that it
