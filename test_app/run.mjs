@@ -447,12 +447,51 @@ const tests = {
     await fresh({ snap: F.nothing(), ble: [F.ble()], read: F.nodeRead({ node: F.info() }) }); await click('#scan'); await press('Read'); assert.ok(!await seen('#setup'), 'set-up is over USB only');
   },
   async 'firmware goes on a board over USB, then it can be set up'() {
-    await fresh({ snap: F.nothing(), ports: [F.port({ serial: 'S1' })], read: F.nodeRead({ node: F.info() }) }); await press('Install firmware…');
+    await fresh({ snap: F.nothing(), ports: [F.port({ serial: 'S1' })], read: F.nodeRead({ node: F.info({ board: 'rak-4631-nrf52840' }) }) }); await press('Install firmware…');
     assert.match(await text('#fl-ver'), /0\.20\.0/); assert.ok(!await enabled('#fl-go')); assert.ok(!await seen('#fl-erase')); assert.match(await text('#fl-board'), /RAK WisBlock 4631/); assert.doesNotMatch(await text('#fl-board'), /T-Deck/);
     await choose('#fl-board', 'rak-4631-nrf52840'); await click('#fl-go'); assert.deepEqual(await calls('node_flash'), [{ port: 'COM7', board: 'rak-4631-nrf52840', erase: false }]);
     assert.match(await text('#fl-msg'), /on the board/); assert.ok(!await seen('#fl-go'));
     await ev(`fake.plug([])`); await click('#fl-read'); assert.match(await text('#fl-msg'), /not come back yet/);
     await ev(`fake.plug(${JSON.stringify([F.port({ name: 'COM3' }), F.port({ name: 'COM9', serial: 'S1' })])})`); await click('#fl-read'); assert.deepEqual((await calls('read_node')).at(-1), { port: 'COM9' }); assert.ok(await seen('#setup'));
+  },
+  async 'USB: the list says which node is on each port'() {
+    const a = F.port({ name: 'COM7', serial: 'S7' }), c = F.port({ name: 'COM9', serial: 'S9' }), d = F.port({ name: 'COM11' });
+    const reads = { COM7: F.nodeRead({ port: 'COM7', node: F.info({ name: 'Attic', board: 'rak-4631-nrf52840', fw: '0.28.0' }) }),
+                    COM9: F.nodeRead({ port: 'COM9', node: F.info({ id: F.NEAR, name: 'Porch', board: 'generic-promicro-nrf52840', fw: '0.27.3-2-g5f230a0' }) }), COM11: 'fail' };
+    await fresh({ snap: F.nothing(), ports: [a, c, d], reads }); assert.doesNotMatch(await text('#usb'), /Attic|Porch/);
+    await press('Show which node is on each port'); await until(`/Porch/.test(document.querySelector('#usb').textContent) && !busy`);
+    assert.deepEqual((await calls('read_node')).map(x => x.port), ['COM7', 'COM9', 'COM11'], 'one after the other');
+    assert.match(await text('#usb'), /COM7\s*Attic · \w{8} · RAK WisBlock 4631 · 0\.28\.0/); assert.match(await text('#usb'), /COM9\s*Porch · \w{8} · Generic Pro Micro.* · 0\.27\.3-2/);
+    assert.match(await text('#usb'), /COM11\s*No node answered/); assert.ok(!await seen('#usbwho'), 'nothing left to ask');
+    // unplugged and back on another port, in its bootloader: the board is known by its USB serial number
+    await ev(`fake.reads = { COM4: 'fail' }; fake.plug(${JSON.stringify([F.port({ name: 'COM4', serial: 'S9' })])})`); await sleep(60);
+    assert.doesNotMatch(await text('#usb'), /Attic/); assert.match(await text('#usb'), /COM4\s*Last read as Porch \(Generic Pro Micro/);
+    // the gateway's port is never asked
+    await fresh({ snap: F.mesh({ via: 'USB COM7' }), ports: [a, c], reads }); await click('#tab-fw'); await press('Show which node is on each port');
+    await until(`/Porch/.test(document.querySelector('#fwusb').textContent) && !busy`); assert.deepEqual((await calls('read_node')).map(x => x.port), ['COM9']);
+  },
+  async 'USB: firmware for another board than the node says is stopped, with a way past'() {
+    const start = { snap: F.nothing(), ports: [F.port({ serial: 'S1' })], read: F.nodeRead({ node: F.info({ name: 'Attic', board: 'rak-4631-nrf52840' }) }) };
+    // not read before: the node is asked first
+    await fresh(start); await press('Install firmware…'); assert.equal(await ev(`document.querySelector('#fl-board').value`), '');
+    await choose('#fl-board', 'generic-promicro-nrf52840'); await click('#fl-go'); await until(`!document.querySelector('#fl-forcerow').hidden`);
+    assert.match(await text('#fl-msg'), /Attic, says it is a RAK WisBlock 4631\. You chose the firmware for a Generic Pro Micro/); assert.deepEqual(await calls('node_flash'), []);
+    assert.equal((await calls('read_node')).length, 1);
+    // the right board: goes ahead, and the node is not asked a second time within the minute
+    await choose('#fl-board', 'rak-4631-nrf52840'); assert.ok(!await seen('#fl-forcerow')); await click('#fl-go'); await until(`fake.calls.some(c => c[0] === 'node_flash')`);
+    assert.equal((await calls('read_node')).length, 1); assert.equal((await calls('node_flash'))[0].board, 'rak-4631-nrf52840');
+    // past the check, for a node that says the wrong thing
+    await fresh(start); await press('Install firmware…'); await choose('#fl-board', 'generic-promicro-nrf52840'); await click('#fl-go'); await until(`!document.querySelector('#fl-forcerow').hidden`);
+    await click('#fl-force'); await click('#fl-go'); await until(`fake.calls.some(c => c[0] === 'node_flash')`); assert.equal((await calls('node_flash'))[0].board, 'generic-promicro-nrf52840');
+    // read once, the board is filled in the next time the window opens
+    await fresh(start); await press('Read'); await click('#readclose'); await press('Install firmware…'); assert.equal(await ev(`document.querySelector('#fl-board').value`), 'rak-4631-nrf52840');
+    // a blank board has nothing to say: no check
+    await fresh({ ...start, read: null, fail: { read_node: 'no answer' } }); await press('Install firmware…'); await choose('#fl-board', 'generic-promicro-nrf52840'); await click('#fl-go');
+    await until(`fake.calls.some(c => c[0] === 'node_flash')`);
+    // in its bootloader, but known by its USB serial number from before
+    await fresh({ ...start, fail: { read_node: 'no answer' } }, { usbnodes: JSON.stringify({ S1: { id: F.NEAR, name: 'Attic', board: 'rak-4631-nrf52840' } }) });
+    await press('Install firmware…'); assert.equal(await ev(`document.querySelector('#fl-board').value`), 'rak-4631-nrf52840');
+    await choose('#fl-board', 'generic-promicro-nrf52840'); await click('#fl-go'); await until(`!document.querySelector('#fl-forcerow').hidden`); assert.match(await text('#fl-msg'), /says it is a RAK WisBlock 4631/);
   },
   async 'with a gateway running, a plugged-in board is updated from the Firmware update tab'() {
     const heltec = F.port({ name: 'COM68', family: 'esp32' }), mesh = F.mesh({ via: 'USB COM7' });
