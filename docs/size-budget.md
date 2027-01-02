@@ -17,9 +17,9 @@ numbers here (+10%) to arm the check for that board.
 
 | env | flash budget (bytes) | RAM budget (bytes) | baseline flash | baseline RAM | baseline version |
 |---|---|---|---|---|---|
-| `rak-4631-nrf52840` | 368640 | 94208 | 290084 | 67020 | v0.15.0 |
+| `rak-4631-nrf52840` | 372736 | 94208 | 290084 | 67020 | v0.15.0 |
 | `seeed-xiaowio-nrf52840` | 369664 | 95232 | 290556 | 67140 | v0.15.0 |
-| `generic-promicro-nrf52840` | 368640 | 95232 | 290244 | 67140 | v0.15.0 |
+| `generic-promicro-nrf52840` | 372736 | 95232 | 290244 | 67140 | v0.15.0 |
 | `seeed-wiotrackerl1-nrf52840` | 382976 | 95232 | 347964 | 86276 | 0.18.0-85-gdc3efa7 |
 | `seeed-solar-nrf52840` | 370688 | 93184 | 336252 | 84532 | v0.18.0+ (2026-12-21) |
 | `heltec-t114-nrf52840` | 381952 | 98304 | 335616 | 84428 | v0.18.0+ (2026-12-21) |
@@ -204,3 +204,7 @@ Baselines were captured from the `main` CI build of v0.15.0
   `lilygo-tlorav21-esp32` 528 of RAM. Flash budgets raised by 4 KiB (`heltec-t114-nrf52840`
   377856 -> 381952, `heltec-v4-esp32s3` 753664 -> 757760) and RAM by 1 KiB on the three
   (97280 -> 98304, 108544 -> 109568, 115712 -> 116736), baselines unchanged.
+- 2027-01: flash budget raised by 4 KiB on `generic-promicro-nrf52840` and `rak-4631-nrf52840`
+  (368640 -> 372736), baselines unchanged. The link report fades a neighbour whose beacons
+  stopped (32 bytes); the Pro Micro was 12 bytes under before and is 20 over with it, the RAK
+  256 under. The update slot is 393216 bytes.
