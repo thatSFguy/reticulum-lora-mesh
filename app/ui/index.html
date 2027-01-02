@@ -1114,7 +1114,7 @@ function renderFw() {
     ${fwMsg && fwMsg !== 'starting' ? `<p class="err">${esc(fwMsg)}</p>` : ''}
     ${inst && mine.phase === 'installing' ? `<p class="note">${esc(mine.image)} · ${Math.ceil(mine.size / 1024)} KB</p>` : mine ? `<div class="bar"><div style="width:${pct}%"></div></div>
       <p class="${cls}" style="margin:2px 0">${esc(mine.text)}</p>
-      <p class="note">${esc(mine.image)} · ${Math.ceil(mine.size / 1024)} KB · ${mine.have} of ${mine.total} chunks (${Math.floor(pct)}%)${mine.rate ? ` · ${mine.rate} bytes/s` : ''}${fwActive(mine) && mine.eta_s != null ? ` · ${fwMins(mine.eta_s)} left` : ''}</p>`
+      <p class="note">${esc(mine.image)} · ${Math.ceil(mine.size / 1024)} KB ${mine.patch ? ' · difference file' : ''} · ${mine.have} of ${mine.total} chunks (${Math.floor(pct)}%)${mine.rate ? ` · ${mine.rate} bytes/s` : ''}${fwActive(mine) && mine.eta_s != null ? ` · ${fwMins(mine.eta_s)} left` : ''}</p>`
       : fwMsg === 'starting' ? '<p class="note">Getting the image…</p>' : '<p class="note">Not started.</p>'}`;
 }
 async function fwSend() {
